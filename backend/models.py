@@ -6,6 +6,8 @@ from sqlalchemy import (
     DateTime,
     Float,
     JSON,
+    Index,
+    UniqueConstraint,
     func,
     ForeignKey
 )
@@ -159,6 +161,31 @@ class Dataset(Base):
         nullable=True
     )
 
+    sha256_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True
+    )
+
+    column_count: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True
+    )
+
+    columns_json: Mapped[list | None] = mapped_column(
+        JSON,
+        nullable=True
+    )
+
+    delimiter: Mapped[str | None] = mapped_column(
+        String(8),
+        nullable=True
+    )
+
+    encoding: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True
+    )
+
     # Current dataset status
     status: Mapped[str] = mapped_column(
         String(50),
@@ -167,6 +194,62 @@ class Dataset(Base):
     )
 
     # Dataset upload date and time
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+
+class DatasetRecord(Base):
+    __tablename__ = "dataset_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "dataset_id",
+            "source_row_id",
+            name="ux_dataset_records_dataset_row"
+        ),
+        Index("ix_dataset_records_dataset_id", "dataset_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
+
+    dataset_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("datasets.id"),
+        nullable=False
+    )
+
+    source_row_id: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False
+    )
+
+    raw_data: Mapped[dict] = mapped_column(
+        JSON,
+        nullable=False
+    )
+
+    normalized_data: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True
+    )
+
+    is_excluded: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False
+    )
+
+    exclusion_reason: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True
+    )
+
     created_at: Mapped[DateTime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
