@@ -5,22 +5,19 @@ function ProcessingHistory({ datasetId, onBack }) {
   const [history, setHistory] = useState([])
   const [totalJobs, setTotalJobs] = useState(0)
   const [mergeResults, setMergeResults] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(datasetId))
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!datasetId) {
-      setError('Please select a dataset first.')
-      setLoading(false)
       return
     }
 
+    let cancelled = false
+
     const fetchHistory = async () => {
       try {
-        setLoading(true)
-        setError('')
-
-      const [historyResponse, mergeResponse] = await Promise.all([
+        const [historyResponse, mergeResponse] = await Promise.all([
           fetch(`http://127.0.0.1:8000/datasets/${datasetId}/processing-history`),
           fetch(`http://127.0.0.1:8000/datasets/${datasetId}/merge-results`)
         ])
@@ -32,18 +29,32 @@ function ProcessingHistory({ datasetId, onBack }) {
         const historyData = await historyResponse.json()
         const mergeData = await mergeResponse.json()
 
+        if (cancelled) return
+
         setHistory(historyData.history || [])
         setTotalJobs(historyData.total_jobs || 0)
         setMergeResults(mergeData.results || [])
+        setError('')
       } catch (err) {
-        setError(err.message || 'Something went wrong.')
+        if (!cancelled) {
+          setError(err.message || 'Something went wrong.')
+        }
       } finally {
-        setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+        }
       }
     }
 
     fetchHistory()
+
+    return () => {
+      cancelled = true
+    }
   }, [datasetId])
+
+  const effectiveError = !datasetId ? 'Please select a dataset first.' : error
+  const effectiveLoading = Boolean(datasetId) && loading
 
   const completedJobs = history.filter(
     job => job.status?.toLowerCase() === 'completed'
@@ -93,13 +104,13 @@ function ProcessingHistory({ datasetId, onBack }) {
         </div>
       </div>
 
-      {loading ? (
+      {effectiveLoading ? (
         <div className="dataset-card">
           <p>Loading processing history...</p>
         </div>
-      ) : error ? (
+      ) : effectiveError ? (
         <div className="dataset-card">
-          <p>{error}</p>
+          <p>{effectiveError}</p>
           <button onClick={() => window.location.reload()}>
             Retry
           </button>

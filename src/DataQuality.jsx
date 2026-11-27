@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 
 function DataQuality({ datasetId, onBack }) {
   const [report, setReport] = useState(null)
@@ -22,7 +22,7 @@ function DataQuality({ datasetId, onBack }) {
         ? '#f59e0b'
         : '#dc2626'
 
-  async function loadReport() {
+  const loadReport = useCallback(async () => {
     const response = await fetch(
       `http://127.0.0.1:8000/datasets/${datasetId}/quality-report`
     )
@@ -33,9 +33,9 @@ function DataQuality({ datasetId, onBack }) {
 
     const data = await response.json()
     setReport(data)
-  }
+  }, [datasetId])
 
-  async function loadRecords() {
+  const loadRecords = useCallback(async () => {
     setRecordsLoading(true)
 
     try {
@@ -54,7 +54,7 @@ function DataQuality({ datasetId, onBack }) {
     } finally {
       setRecordsLoading(false)
     }
-  }
+  }, [datasetId])
 
   useEffect(() => {
     async function initialize() {
@@ -71,7 +71,7 @@ function DataQuality({ datasetId, onBack }) {
     }
 
     initialize()
-  }, [datasetId])
+  }, [loadReport, loadRecords])
 
   function startEditing(record) {
     setEditingRow(record.row_index)

@@ -3,21 +3,18 @@ import { useEffect, useState } from "react";
 
 function MergeResults({ datasetId, onBack }) {
   const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(datasetId));
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!datasetId) {
-      setError("No dataset selected. Please select a dataset first.");
-      setLoading(false);
       return;
     }
 
+    let cancelled = false;
+
     const fetchMergeResults = async () => {
       try {
-        setLoading(true);
-        setError("");
-
         const response = await fetch(
           `http://127.0.0.1:8000/datasets/${datasetId}/merge-results`
         );
@@ -28,25 +25,41 @@ function MergeResults({ datasetId, onBack }) {
           throw new Error(data.detail || "Failed to fetch merge results");
         }
 
+        if (cancelled) return;
+
         if (!data.results || data.results.length === 0) {
           setResult(null);
+          setError("");
           return;
         }
 
         // Latest merge operation
         setResult(data.results[0]);
-
+        setError("");
       } catch (err) {
-        setError(err.message);
+        if (!cancelled) {
+          setError(err.message);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchMergeResults();
+
+    return () => {
+      cancelled = true;
+    };
   }, [datasetId]);
 
-  if (loading) {
+  const effectiveError = !datasetId
+    ? "No dataset selected. Please select a dataset first."
+    : error;
+  const effectiveLoading = Boolean(datasetId) && loading;
+
+  if (effectiveLoading) {
     return (
       <div className="module-page">
         <p>Loading merge results...</p>
@@ -54,13 +67,13 @@ function MergeResults({ datasetId, onBack }) {
     );
   }
 
-  if (error) {
+  if (effectiveError) {
     return (
       <div className="module-page">
         <button className="back-button" onClick={onBack}>
           ← Safe Data Merge
         </button>
-        <p className="error-message">{error}</p>
+        <p className="error-message">{effectiveError}</p>
       </div>
     );
   }

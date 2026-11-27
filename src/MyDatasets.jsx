@@ -6,32 +6,58 @@ function MyDatasets({ onBack, onDetect, onQuality }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  const loadDatasets = useCallback(async () => {
+    const response = await fetch(
+      'http://127.0.0.1:8000/datasets'
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to load datasets.')
+    }
+
+    const data = await response.json()
+
+    return Array.isArray(data) ? data : data.datasets || []
+  }, [])
+
   const fetchDatasets = useCallback(async () => {
     try {
       setLoading(true)
       setError('')
-
-      const response = await fetch(
-        'http://127.0.0.1:8000/datasets'
-      )
-
-      if (!response.ok) {
-        throw new Error('Failed to load datasets.')
-      }
-
-      const data = await response.json()
-
-      setDatasets(Array.isArray(data) ? data : data.datasets || [])
+      const list = await loadDatasets()
+      setDatasets(list)
     } catch (err) {
       setError(err.message)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [loadDatasets])
 
   useEffect(() => {
-    fetchDatasets()
-  }, [fetchDatasets])
+    let cancelled = false
+
+    loadDatasets()
+      .then((list) => {
+        if (!cancelled) {
+          setDatasets(list)
+          setError('')
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err.message)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [loadDatasets])
 
   return (
     <div className="module-page">

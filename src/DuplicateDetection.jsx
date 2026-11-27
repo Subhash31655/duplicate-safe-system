@@ -5,8 +5,9 @@ function DuplicateDetection({ datasetId, onBack, onReview }) {
   const [error, setError] = useState('')
   const requestInProgress = useRef(false)
   async function detectDuplicates() {
-    if (!datasetId || loading) return
+    if (!datasetId || loading || requestInProgress.current) return
 
+    requestInProgress.current = true
     setLoading(true)
     setError('')
 
@@ -28,6 +29,7 @@ function DuplicateDetection({ datasetId, onBack, onReview }) {
     } catch (err) {
       setError(err.message)
     } finally {
+      requestInProgress.current = false
       setLoading(false)
     }
   }
