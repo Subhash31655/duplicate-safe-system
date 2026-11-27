@@ -174,6 +174,9 @@ class AuthSecurityTests(unittest.TestCase):
                 db.query(models.MergeResult).filter(
                     models.MergeResult.dataset_id.in_(ds_ids)
                 ).delete(synchronize_session=False)
+                db.query(models.DatasetRecord).filter(
+                    models.DatasetRecord.dataset_id.in_(ds_ids)
+                ).delete(synchronize_session=False)
                 db.query(models.ProcessingJob).filter(
                     models.ProcessingJob.dataset_id.in_(ds_ids)
                 ).delete(synchronize_session=False)

@@ -18,11 +18,11 @@ from automated_repair import suggest_repair
 import json
 from merge_diagnostics import diagnose_duplicate_group
 import csv
-from fastapi import UploadFile, File, HTTPException, Body, Request, Response
+from fastapi import UploadFile, File, HTTPException, Body, Request, Response, Query
 from fastapi import FastAPI, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from duplicate_detection import detect_duplicates as run_duplicate_detection
 from database import get_db
 from fastapi.responses import StreamingResponse
@@ -262,19 +262,225 @@ def change_password(
     }
 
 
-# Get all datasets
+DATASET_SORT_COLUMNS = {
+    "id": models.Dataset.id,
+    "created_at": models.Dataset.created_at,
+    "dataset_name": models.Dataset.dataset_name,
+    "file_name": models.Dataset.file_name,
+    "row_count": models.Dataset.row_count,
+    "status": models.Dataset.status,
+}
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _get_dataset_duplicate_count(db: Session, dataset_id: int) -> int:
+    latest_job = (
+        db.query(models.ProcessingJob)
+        .filter(
+            models.ProcessingJob.dataset_id == dataset_id,
+            models.ProcessingJob.job_type == "duplicate_detection",
+            models.ProcessingJob.status == "completed",
+        )
+        .order_by(models.ProcessingJob.id.desc())
+        .first()
+    )
+    if not latest_job:
+        return 0
+    groups = (
+        db.query(models.DuplicateGroup)
+        .filter(
+            models.DuplicateGroup.dataset_id == dataset_id,
+            models.DuplicateGroup.job_id == latest_job.id,
+        )
+        .all()
+    )
+    return sum(max(group.duplicate_count - 1, 0) for group in groups)
+
+
+def _has_stored_csv_file(dataset: models.Dataset) -> bool:
+    return bool(
+        dataset.stored_file_name
+        and (Path(UPLOAD_DIR) / dataset.stored_file_name).is_file()
+    )
+
+
+def _serialize_dataset_summary(
+    dataset: models.Dataset,
+    duplicate_count: int | None = None,
+    stored_record_count: int | None = None,
+) -> dict:
+    payload = {
+        "id": dataset.id,
+        "dataset_name": dataset.dataset_name,
+        "file_name": dataset.file_name,
+        "file_size": dataset.file_size,
+        "row_count": dataset.row_count,
+        "column_count": dataset.column_count,
+        "columns": dataset.columns_json or [],
+        "sha256_hash": dataset.sha256_hash,
+        "delimiter": dataset.delimiter,
+        "encoding": dataset.encoding,
+        "status": dataset.status,
+        "created_at": dataset.created_at,
+        "has_stored_file": _has_stored_csv_file(dataset),
+    }
+    if duplicate_count is not None:
+        payload["duplicate_count"] = duplicate_count
+    if stored_record_count is not None:
+        payload["stored_record_count"] = stored_record_count
+    return payload
+
+
+def _preview_from_csv_fallback(
+    dataset: models.Dataset,
+    file_path: Path,
+    page: int,
+    page_size: int,
+    search: str,
+) -> dict:
+    delimiter = dataset.delimiter or ","
+    encoding = "utf-8-sig"
+    search_term = search.strip().lower()
+    offset = (page - 1) * page_size
+    end_idx = offset + page_size
+
+    columns = list(dataset.columns_json or [])
+    matched_records = []
+    total_matches = 0
+
+    try:
+        with file_path.open("r", encoding=encoding, newline="") as f:
+            reader = csv.reader(f, delimiter=delimiter)
+            header = next(reader, None)
+            if header:
+                columns = [col.strip() for col in header]
+
+            source_row_id = 0
+            for row in reader:
+                if not row:
+                    continue
+                if search_term:
+                    if any(search_term in str(cell).lower() for cell in row):
+                        if offset <= total_matches < end_idx:
+                            matched_records.append(
+                                {
+                                    "source_row_id": source_row_id,
+                                    "values": {
+                                        col: row[idx] if idx < len(row) else ""
+                                        for idx, col in enumerate(columns)
+                                    },
+                                }
+                            )
+                        total_matches += 1
+                else:
+                    if offset <= total_matches < end_idx:
+                        matched_records.append(
+                            {
+                                "source_row_id": source_row_id,
+                                "values": {
+                                    col: row[idx] if idx < len(row) else ""
+                                    for idx, col in enumerate(columns)
+                                },
+                            }
+                        )
+                    total_matches += 1
+                source_row_id += 1
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return {
+            "dataset_id": dataset.id,
+            "source": "unavailable",
+            "preview_available": False,
+            "message": "Could not read stored CSV file for preview.",
+            "columns": columns,
+            "total": 0,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": 1,
+            "records": [],
+        }
+
+    total_pages = max(1, (total_matches + page_size - 1) // page_size)
+    return {
+        "dataset_id": dataset.id,
+        "source": "csv_fallback",
+        "preview_available": True,
+        "message": None,
+        "columns": columns,
+        "total": total_matches,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "records": matched_records,
+    }
+
+
+# Get all datasets (backward-compatible array or paginated response)
 @app.get("/datasets")
 def get_datasets(
+    paginated: bool = False,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    search: str = "",
+    status: str = "",
+    sort_by: str = "created_at",
+    sort_dir: str = "desc",
     current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db),
 ):
-    datasets = (
-        db.query(models.Dataset)
-        .filter(models.Dataset.user_id == current_user.id)
+    query = db.query(models.Dataset).filter(models.Dataset.user_id == current_user.id)
+
+    if not paginated:
+        return query.all()
+
+    sort_column = DATASET_SORT_COLUMNS.get(sort_by)
+    if sort_column is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid sort_by field. Allowed: {', '.join(DATASET_SORT_COLUMNS.keys())}",
+        )
+
+    sort_dir_clean = sort_dir.strip().lower()
+    if sort_dir_clean not in ("asc", "desc"):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid sort_dir. Must be 'asc' or 'desc'",
+        )
+
+    search_clean = search.strip()
+    if search_clean:
+        pattern = f"%{_escape_like(search_clean)}%"
+        query = query.filter(
+            or_(
+                models.Dataset.dataset_name.ilike(pattern, escape="\\"),
+                models.Dataset.file_name.ilike(pattern, escape="\\"),
+            )
+        )
+
+    status_clean = status.strip().lower()
+    if status_clean and status_clean != "all":
+        query = query.filter(func.lower(models.Dataset.status) == status_clean)
+
+    total = query.count()
+    order_expr = sort_column.asc() if sort_dir_clean == "asc" else sort_column.desc()
+    rows = (
+        query.order_by(order_expr, models.Dataset.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
         .all()
     )
 
-    return datasets
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    return {
+        "items": [_serialize_dataset_summary(ds) for ds in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
 
 # Get duplicate counts for all datasets
 @app.get("/datasets/duplicate-counts")
@@ -288,38 +494,13 @@ def get_dataset_duplicate_counts(
         .all()
     )
 
-    results = []
-
-    for dataset in datasets:
-
-        # Get the latest completed duplicate detection job
-        latest_job = db.query(models.ProcessingJob).filter(
-            models.ProcessingJob.dataset_id == dataset.id,
-            models.ProcessingJob.job_type == "duplicate_detection",
-            models.ProcessingJob.status == "completed"
-        ).order_by(
-            models.ProcessingJob.id.desc()
-        ).first()
-
-        duplicate_count = 0
-
-        if latest_job:
-            groups = db.query(models.DuplicateGroup).filter(
-                models.DuplicateGroup.dataset_id == dataset.id,
-                models.DuplicateGroup.job_id == latest_job.id
-            ).all()
-
-            duplicate_count = sum(
-                max(group.duplicate_count - 1, 0)
-                for group in groups
-            )
-
-        results.append({
+    return [
+        {
             "dataset_id": dataset.id,
-            "duplicate_count": duplicate_count
-        })
-
-    return results
+            "duplicate_count": _get_dataset_duplicate_count(db, dataset.id),
+        }
+        for dataset in datasets
+    ]
 
 
 # Dashboard statistics
@@ -404,6 +585,131 @@ def get_upload_config(
     _: models.User = Depends(auth.require_active_workspace_user),
 ):
     return ingestion.get_upload_limits()
+
+
+@app.get("/datasets/{dataset_id}")
+def get_dataset_detail(
+    dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
+    db: Session = Depends(get_db),
+):
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
+    duplicate_count = _get_dataset_duplicate_count(db, dataset.id)
+    stored_record_count = (
+        db.query(func.count(models.DatasetRecord.id))
+        .filter(models.DatasetRecord.dataset_id == dataset.id)
+        .scalar()
+        or 0
+    )
+    return _serialize_dataset_summary(
+        dataset,
+        duplicate_count=duplicate_count,
+        stored_record_count=stored_record_count,
+    )
+
+
+@app.get("/datasets/{dataset_id}/preview")
+def get_dataset_preview(
+    dataset_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    search: str = "",
+    current_user: models.User = Depends(auth.require_active_workspace_user),
+    db: Session = Depends(get_db),
+):
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
+    columns = list(dataset.columns_json or [])
+
+    has_db_records = (
+        db.query(models.DatasetRecord.id)
+        .filter(models.DatasetRecord.dataset_id == dataset.id)
+        .first()
+        is not None
+    )
+
+    if has_db_records:
+        base_query = (
+            db.query(models.DatasetRecord)
+            .filter(models.DatasetRecord.dataset_id == dataset.id)
+            .order_by(models.DatasetRecord.source_row_id.asc())
+        )
+        search_term = search.strip().lower()
+
+        if not search_term:
+            total = base_query.count()
+            rows = (
+                base_query.offset((page - 1) * page_size)
+                .limit(page_size)
+                .all()
+            )
+            if not columns and rows:
+                columns = list(rows[0].raw_data.keys())
+            records = [
+                {"source_row_id": r.source_row_id, "values": r.raw_data}
+                for r in rows
+            ]
+        else:
+            offset = (page - 1) * page_size
+            end_idx = offset + page_size
+            total = 0
+            records = []
+            for rec in base_query.yield_per(500):
+                if not columns:
+                    columns = list(rec.raw_data.keys())
+                if any(search_term in str(v).lower() for v in rec.raw_data.values()):
+                    if offset <= total < end_idx:
+                        records.append(
+                            {
+                                "source_row_id": rec.source_row_id,
+                                "values": rec.raw_data,
+                            }
+                        )
+                    total += 1
+
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        return {
+            "dataset_id": dataset.id,
+            "source": "database",
+            "preview_available": True,
+            "message": None,
+            "columns": columns,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "records": records,
+        }
+
+    if not dataset.stored_file_name:
+        return {
+            "dataset_id": dataset.id,
+            "source": "unavailable",
+            "preview_available": False,
+            "message": "No stored CSV file is available for this legacy dataset.",
+            "columns": columns,
+            "total": 0,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": 1,
+            "records": [],
+        }
+
+    file_path = Path(UPLOAD_DIR) / dataset.stored_file_name
+    if not file_path.is_file():
+        return {
+            "dataset_id": dataset.id,
+            "source": "unavailable",
+            "preview_available": False,
+            "message": "Stored CSV file could not be found on disk.",
+            "columns": columns,
+            "total": 0,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": 1,
+            "records": [],
+        }
+
+    return _preview_from_csv_fallback(dataset, file_path, page, page_size, search)
 
 
 # Upload CSV dataset
