@@ -1,7 +1,89 @@
-function MergeResults({ onBack }) {
+
+import { useEffect, useState } from "react";
+
+function MergeResults({ datasetId, onBack }) {
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!datasetId) {
+      setError("No dataset selected. Please select a dataset first.");
+      setLoading(false);
+      return;
+    }
+
+    const fetchMergeResults = async () => {
+      try {
+        setLoading(true);
+        setError("");
+
+        const response = await fetch(
+          `http://127.0.0.1:8000/datasets/${datasetId}/merge-results`
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detail || "Failed to fetch merge results");
+        }
+
+        if (!data.results || data.results.length === 0) {
+          setResult(null);
+          return;
+        }
+
+        // Latest merge operation
+        setResult(data.results[0]);
+
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchMergeResults();
+  }, [datasetId]);
+
+  if (loading) {
+    return (
+      <div className="module-page">
+        <p>Loading merge results...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="module-page">
+        <button className="back-button" onClick={onBack}>
+          ← Safe Data Merge
+        </button>
+        <p className="error-message">{error}</p>
+      </div>
+    );
+  }
+
+  if (!result) {
+    return (
+      <div className="module-page">
+        <button className="back-button" onClick={onBack}>
+          ← Safe Data Merge
+        </button>
+        <h2>No merge results found</h2>
+        <p>Complete a safe merge to view the results here.</p>
+      </div>
+    );
+  }
+
+  const downloadUrl =
+    `http://127.0.0.1:8000/datasets/${datasetId}/download-cleaned`;
+
   return (
     <div className="module-page">
 
+      {/* Header */}
       <div className="module-header">
         <button className="back-button" onClick={onBack}>
           ← Safe Data Merge
@@ -20,8 +102,8 @@ function MergeResults({ onBack }) {
         <div>
           <h2>Merge Completed Successfully</h2>
           <p>
-            Duplicate records were safely merged and the final dataset
-            has been validated.
+            Duplicate records were processed and the cleaned dataset
+            was generated successfully.
           </p>
         </div>
       </div>
@@ -30,23 +112,23 @@ function MergeResults({ onBack }) {
       <div className="detection-summary">
 
         <div className="summary-card">
-          <span>Dataset</span>
-          <strong>customers.csv</strong>
+          <span>Dataset ID</span>
+          <strong>{datasetId}</strong>
         </div>
 
         <div className="summary-card">
           <span>Records Before</span>
-          <strong>1,250</strong>
+          <strong>{result.total_records}</strong>
         </div>
 
         <div className="summary-card">
-          <span>Duplicates Merged</span>
-          <strong>32</strong>
+          <span>Duplicates Removed</span>
+          <strong>{result.duplicates_removed}</strong>
         </div>
 
         <div className="summary-card">
           <span>Final Records</span>
-          <strong>1,218</strong>
+          <strong>{result.merged_records}</strong>
         </div>
 
       </div>
@@ -58,7 +140,7 @@ function MergeResults({ onBack }) {
           <div>
             <h2>Merge Summary</h2>
             <p className="table-subtitle">
-              Summary of the records processed during the merge.
+              Actual merge information retrieved from the backend.
             </p>
           </div>
         </div>
@@ -66,111 +148,78 @@ function MergeResults({ onBack }) {
         <div className="merge-result-details">
 
           <div className="result-detail-row">
-            <span>Duplicate Groups Identified</span>
-            <strong>12</strong>
+            <span>Merge Result ID</span>
+            <strong>{result.id}</strong>
           </div>
 
           <div className="result-detail-row">
-            <span>Total Duplicate Records</span>
-            <strong>32</strong>
+            <span>Processing Job ID</span>
+            <strong>{result.job_id}</strong>
           </div>
 
           <div className="result-detail-row">
-            <span>Records Successfully Merged</span>
-            <strong>32</strong>
+            <span>Total Original Records</span>
+            <strong>{result.total_records}</strong>
           </div>
 
           <div className="result-detail-row">
-            <span>Conflicting Values Resolved</span>
-            <strong>8</strong>
+            <span>Final Records</span>
+            <strong>{result.merged_records}</strong>
           </div>
 
           <div className="result-detail-row">
-            <span>Validation Status</span>
+            <span>Duplicates Removed</span>
+            <strong>{result.duplicates_removed}</strong>
+          </div>
+
+          <div className="result-detail-row">
+            <span>Merge Status</span>
             <span className="status processed">
-              ✓ Passed
+              ✓ {result.status}
             </span>
+          </div>
+
+          <div className="result-detail-row">
+            <span>Completed At</span>
+            <strong>
+              {result.created_at
+                ? new Date(result.created_at).toLocaleString()
+                : "N/A"}
+            </strong>
           </div>
 
         </div>
 
       </div>
 
-      {/* Final Dataset Preview */}
+      {/* Download Cleaned Dataset */}
       <div className="dataset-card">
-
-        <h2>Final Dataset Preview</h2>
+        <h2>Final Cleaned Dataset</h2>
 
         <p className="table-subtitle">
-          Sample records after duplicate resolution and safe merging.
+          Download the CSV file generated after duplicate removal
+          and safe merging.
         </p>
 
-        <table className="dataset-table">
+        <a
+          href={downloadUrl}
+          className="primary-button"
+          download
+        >
+          ↓ Download Cleaned Dataset
+        </a>
 
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Name</th>
-              <th>Email</th>
-              <th>Phone</th>
-              <th>City</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-
-          <tbody>
-
-            <tr>
-              <td>1024</td>
-              <td>Rahul Kumar</td>
-              <td>rahul@gmail.com</td>
-              <td>9876543210</td>
-              <td>Vijayawada</td>
-              <td>
-                <span className="status processed">
-                  Merged
-                </span>
-              </td>
-            </tr>
-
-            <tr>
-              <td>2045</td>
-              <td>Priya Sharma</td>
-              <td>priya@gmail.com</td>
-              <td>9123456780</td>
-              <td>Vijayawada</td>
-              <td>
-                <span className="status processed">
-                  Validated
-                </span>
-              </td>
-            </tr>
-
-            <tr>
-              <td>3012</td>
-              <td>Arjun Reddy</td>
-              <td>arjun@gmail.com</td>
-              <td>9988776655</td>
-              <td>Hyderabad</td>
-              <td>
-                <span className="status processed">
-                  Validated
-                </span>
-              </td>
-            </tr>
-
-          </tbody>
-
-        </table>
-
+        <p className="table-subtitle">
+          File: cleaned_dataset_{datasetId}.csv
+        </p>
       </div>
 
       <div className="detection-footer">
-        Showing sample merge results for the frontend demonstration.
+        Showing actual merge results from the backend database.
       </div>
 
     </div>
-  )
+  );
 }
 
-export default MergeResults
+export default MergeResults;

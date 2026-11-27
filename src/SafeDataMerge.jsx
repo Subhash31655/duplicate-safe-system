@@ -1,37 +1,107 @@
+
 import { useState } from 'react'
 
-function SafeDataMerge({ onBack, onResults }) {
+const API_URL = 'http://127.0.0.1:8000'
+
+function SafeDataMerge({
+  datasetId,
+  duplicateGroup,
+  onBack,
+  onResults
+}) {
   const [mergeStatus, setMergeStatus] = useState('ready')
+  const [mergedRecord, setMergedRecord] = useState(null)
+  const [mergeResult, setMergeResult] = useState(null)
+  const [error, setError] = useState('')
+
+  const groupId = duplicateGroup?.duplicate_group_id
+  const records = duplicateGroup?.records || []
+
+  const fields = [
+    ...new Set([
+      ...records.flatMap(record => Object.keys(record)),
+      ...Object.keys(mergedRecord || {})
+    ])
+  ].filter(
+    field =>
+      field.toLowerCase() !== 'id' &&
+      !field.toLowerCase().endsWith('_id')
+  )
+
+  async function performMerge() {
+    if (!datasetId || !groupId) {
+      setError(
+        'Dataset ID or duplicate group ID is missing. Please return and select a duplicate group.'
+      )
+      return
+    }
+
+    if (records.length < 2) {
+      setError('At least two duplicate records are required.')
+      return
+    }
+
+    try {
+      setMergeStatus('processing')
+      setError('')
+      setMergedRecord(null)
+
+      // Step 1: Perform backend safe merge validation
+      const mergeResponse = await fetch(
+        `${API_URL}/duplicate-groups/${groupId}/merge`,
+        { method: 'POST' }
+      )
+
+      const mergeData = await mergeResponse.json()
+
+      if (!mergeResponse.ok) {
+        throw new Error(
+          typeof mergeData.detail === 'string'
+            ? mergeData.detail
+            : JSON.stringify(mergeData.detail || mergeData)
+        )
+      }
+
+      setMergedRecord(mergeData.merged_record)
+
+      // Step 2: Generate the cleaned CSV and save merge results
+      const cleanedResponse = await fetch(
+        `${API_URL}/datasets/${datasetId}/generate-cleaned`,
+        { method: 'POST' }
+      )
+
+      const cleanedData = await cleanedResponse.json()
+
+      if (!cleanedResponse.ok) {
+        throw new Error(
+          typeof cleanedData.detail === 'string'
+            ? cleanedData.detail
+            : JSON.stringify(cleanedData.detail || cleanedData)
+        )
+      }
+
+      setMergeResult(cleanedData)
+      setMergeStatus('completed')
+
+    } catch (err) {
+      setError(err.message)
+      setMergeStatus('failed')
+    }
+  }
 
   const validationChecks = [
-    {
-      name: 'Duplicate group identified',
-      status: 'Passed',
-    },
-    {
-      name: 'Required fields validated',
-      status: 'Passed',
-    },
-    {
-      name: 'Conflicting values reviewed',
-      status: 'Passed',
-    },
-    {
-      name: 'Repair recommendation approved',
-      status: 'Passed',
-    },
-    {
-      name: 'Data integrity check',
-      status: 'Passed',
-    },
+    'Duplicate group identified',
+    'Required fields validated',
+    'Conflicting values reviewed',
+    'Repair recommendations approved',
+    'Data integrity check'
   ]
 
-  function performMerge() {
-    setMergeStatus('completed')
-  }
+  const validationPassed = mergeStatus === 'completed'
 
   return (
     <div className="module-page">
+
       {/* Header */}
       <div className="module-header">
         <button className="back-button" onClick={onBack}>
@@ -48,163 +118,227 @@ function SafeDataMerge({ onBack, onResults }) {
 
       {/* Merge Summary */}
       <div className="detection-summary">
+
         <div className="summary-card">
-          <span>Dataset</span>
-          <strong>customers.csv</strong>
+          <span>Dataset ID</span>
+          <strong>{datasetId ?? '-'}</strong>
         </div>
 
         <div className="summary-card">
           <span>Duplicate Group</span>
-          <strong>DG-001</strong>
+          <strong>
+            DG-{String(
+              duplicateGroup?.group_number || ''
+            ).padStart(3, '0')}
+          </strong>
         </div>
 
         <div className="summary-card">
           <span>Records to Merge</span>
-          <strong>2</strong>
+          <strong>{records.length}</strong>
         </div>
 
         <div className="summary-card">
           <span>Merge Status</span>
           <strong>
-            {mergeStatus === 'completed' ? 'Completed' : 'Ready'}
+            {mergeStatus === 'completed'
+              ? 'Completed'
+              : mergeStatus === 'processing'
+                ? 'Processing'
+                : mergeStatus === 'failed'
+                  ? 'Failed'
+                  : 'Ready'}
           </strong>
         </div>
+
       </div>
 
-      {/* Validation */}
+      {/* Pre-Merge Validation */}
       <div className="dataset-card">
+
         <div className="dataset-title">
           <div>
             <h2>Pre-Merge Validation</h2>
             <p className="table-subtitle">
-              Checks performed before applying the merge.
+              Validation is enforced by the backend before merging.
             </p>
           </div>
 
           <span className="completed-badge">
-            ✓ Validation Passed
+            {validationPassed
+              ? '✓ All Checks Passed'
+              : mergeStatus === 'failed'
+                ? 'Validation Failed'
+                : 'Awaiting Backend Validation'}
           </span>
         </div>
 
         <div className="validation-list">
-          {validationChecks.map((check, index) => (
+
+          {validationChecks.map((name, index) => (
             <div className="validation-item" key={index}>
-              <div className="validation-check">✓</div>
+
+              <div className="validation-check">
+                {validationPassed ? '✓' : '○'}
+              </div>
 
               <div>
-                <strong>{check.name}</strong>
-                <p>Validation check completed successfully.</p>
+                <strong>{name}</strong>
+                <p>
+                  {validationPassed
+                    ? 'Backend merge operation completed successfully.'
+                    : 'This check will be enforced by the backend during merging.'}
+                </p>
               </div>
 
               <span className="validation-status">
-                {check.status}
+                {validationPassed ? 'Passed' : 'Not Run'}
               </span>
+
             </div>
           ))}
+
         </div>
       </div>
 
       {/* Merge Preview */}
       <div className="dataset-card merge-preview-card">
+
         <div className="dataset-title">
           <div>
             <h2>Merge Preview</h2>
             <p className="table-subtitle">
-              Preview of the record that will be retained.
+              Actual duplicate records and the final merged values.
             </p>
           </div>
         </div>
 
-        <table className="dataset-table">
-          <thead>
-            <tr>
-              <th>Field</th>
-              <th>Record A</th>
-              <th>Record B</th>
-              <th>Final Value</th>
-            </tr>
-          </thead>
+        {records.length === 0 ? (
+          <p>
+            No duplicate records were received.
+            Please return to Duplicate Detection.
+          </p>
+        ) : (
 
-          <tbody>
-            <tr>
-              <td>Name</td>
-              <td>Rahul Kumar</td>
-              <td>Rahul K.</td>
-              <td>
-                <strong>Rahul Kumar</strong>
-              </td>
-            </tr>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="dataset-table">
 
-            <tr>
-              <td>Email</td>
-              <td>rahul@gmail.com</td>
-              <td>rahul@gmail.com</td>
-              <td>
-                <strong>rahul@gmail.com</strong>
-              </td>
-            </tr>
+              <thead>
+                <tr>
+                  <th>Field</th>
 
-            <tr>
-              <td>Phone</td>
-              <td>9876543210</td>
-              <td>9876543210</td>
-              <td>
-                <strong>9876543210</strong>
-              </td>
-            </tr>
+                  {records.map((record, index) => (
+                    <th key={index}>Record {index + 1}</th>
+                  ))}
 
-            <tr>
-              <td>City</td>
-              <td>Vijayawada</td>
-              <td>Vijayawada</td>
-              <td>
-                <strong>Vijayawada</strong>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                  <th>Final Value</th>
+                </tr>
+              </thead>
+
+              <tbody>
+
+                {fields.map(field => (
+                  <tr key={field}>
+                    <td>{field}</td>
+
+                    {records.map((record, index) => (
+                      <td key={index}>
+                        {String(record[field] ?? '-')}
+                      </td>
+                    ))}
+
+                    <td>
+                      <strong>
+                        {mergedRecord
+                          ? String(mergedRecord[field] ?? '-')
+                          : String(records[0]?.[field] ?? '-')}
+                      </strong>
+                    </td>
+                  </tr>
+                ))}
+
+              </tbody>
+            </table>
+          </div>
+        )}
+
       </div>
 
-      {/* Merge Result */}
-      {mergeStatus === 'completed' && (
-        <div className="merge-success">
-          <div className="merge-success-icon">✓</div>
-
-          <div>
-            <h3>Safe merge completed successfully</h3>
-            <p>
-              The duplicate records were validated and merged into a
-              single master record.
-            </p>
-          </div>
+      {/* Error Message */}
+      {error && (
+        <div className="repair-message warning">
+          ⚠ {error}
         </div>
       )}
 
-      {/* Action */}
+      {/* Success Message */}
+      {mergeStatus === 'completed' && (
+
+        <div className="merge-success">
+
+          <div className="merge-success-icon">✓</div>
+
+          <div>
+            <h3>Safe Merge Completed Successfully</h3>
+
+            <p>
+              Duplicate records were validated and merged.
+              The cleaned dataset has been generated successfully.
+            </p>
+
+            <p>
+              Original records: {mergeResult?.original_records}
+              {' | '}
+              Final records: {mergeResult?.cleaned_records}
+              {' | '}
+              Duplicates removed: {mergeResult?.duplicates_removed}
+            </p>
+
+          </div>
+
+        </div>
+      )}
+
+      {/* Action Buttons */}
       <div className="merge-action-section">
-        {mergeStatus === 'ready' ? (
+
+        {mergeStatus !== 'completed' ? (
+
           <>
+
             <button
               className="perform-merge-button"
               onClick={performMerge}
+              disabled={
+                mergeStatus === 'processing' ||
+                records.length < 2
+              }
             >
-              ✓ Perform Safe Merge
+              {mergeStatus === 'processing'
+                ? 'Processing Merge...'
+                : '✓ Perform Safe Merge'}
             </button>
 
             <p>
-              The merge will only be performed after all validation
-              checks have passed.
+              The backend will verify approved repairs before
+              generating the cleaned dataset.
             </p>
+
           </>
+
         ) : (
+
           <button
             className="view-results-button"
             onClick={onResults}
           >
             View Merge Results →
           </button>
+
         )}
+
       </div>
+
     </div>
   )
 }

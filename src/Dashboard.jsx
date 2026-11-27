@@ -1,13 +1,13 @@
-
 import './Dashboard.css'
 import UploadDataset from './UploadDataset'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import MyDatasets from './MyDatasets'
 import DuplicateDetection from './DuplicateDetection'
 import MergeDiagnostics from './MergeDiagnostics'
 import SafeDataMerge from './SafeDataMerge'
 import MergeResults from './MergeResults'
 import ProcessingHistory from './ProcessingHistory'
+import DataQuality from './DataQuality'
 function Dashboard({ onLogout }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false)
   const [showDetection, setShowDetection] = useState(false)
@@ -16,13 +16,85 @@ function Dashboard({ onLogout }) {
   const [showMerge, setShowMerge] = useState(false)
   const [showResults, setShowResults] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  const [selectedDatasetId, setSelectedDatasetId] = useState(null)
+  const [selectedDuplicateGroup, setSelectedDuplicateGroup] = useState(null)
+  const [duplicateCounts, setDuplicateCounts] = useState({})
+  const [stats, setStats] = useState({
+  total_datasets: 0,
+  duplicates_detected: 0,
+  records_repaired: 0,
+  safe_merges: 0
+})
+  const [showQuality, setShowQuality] = useState(false)
+  const [datasets, setDatasets] = useState([])
+useEffect(() => {
+  fetch('http://127.0.0.1:8000/datasets/duplicate-counts')
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error('Failed to fetch duplicate counts')
+      }
+      return response.json()
+    })
+    .then((data) => {
+      const counts = {}
+
+      data.forEach((item) => {
+        counts[item.dataset_id] = item.duplicate_count
+      })
+
+      setDuplicateCounts(counts)
+    })
+    .catch((error) => {
+      console.error('Duplicate counts error:', error)
+    })
+}, [])
+// Fetch datasets
+useEffect(() => {
+  fetch('http://127.0.0.1:8000/datasets')
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error('Failed to fetch datasets')
+      }
+      return response.json()
+    })
+    .then((data) => {
+      setDatasets(data)
+    })
+    .catch((error) => {
+      console.error('Dashboard dataset error:', error)
+    })
+}, [])
+
+// Fetch dashboard statistics
+useEffect(() => {
+  fetch('http://127.0.0.1:8000/dashboard/stats')
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error('Failed to fetch dashboard statistics')
+      }
+      return response.json()
+    })
+    .then((data) => {
+      console.log('Dashboard statistics:', data)
+      setStats(data)
+    })
+    .catch((error) => {
+      console.error('Dashboard statistics error:', error)
+    })
+}, [])
+
   if (showUpload) {
   return <UploadDataset onBack={() => setShowUpload(false)} />
 }
 if (showDiagnostics) {
   return (
     <MergeDiagnostics
-      onBack={() => setShowDiagnostics(false)}
+      datasetId={selectedDatasetId}
+      duplicateGroup={selectedDuplicateGroup}
+      onBack={() => {
+        setShowDiagnostics(false)
+        setShowDetection(true)
+      }}
       onMerge={() => {
         setShowDiagnostics(false)
         setShowMerge(true)
@@ -33,6 +105,7 @@ if (showDiagnostics) {
 if (showHistory) {
   return (
     <ProcessingHistory
+      datasetId={selectedDatasetId}
       onBack={() => setShowHistory(false)}
     />
   )
@@ -40,7 +113,12 @@ if (showHistory) {
 if (showMerge) {
   return (
     <SafeDataMerge
-      onBack={() => setShowMerge(false)}
+      datasetId={selectedDatasetId}
+      duplicateGroup={selectedDuplicateGroup}
+      onBack={() => {
+        setShowMerge(false)
+        setShowDiagnostics(true)
+      }}
       onResults={() => {
         setShowMerge(false)
         setShowResults(true)
@@ -52,9 +130,21 @@ if (showMerge) {
 if (showResults) {
   return (
     <MergeResults
+      datasetId={selectedDatasetId}
       onBack={() => {
-        setShowResults(false)
-        setShowMerge(true)
+        setShowResults(false);
+        setShowMerge(true);
+      }}
+    />
+  );
+}
+if (showQuality) {
+  return (
+    <DataQuality
+      datasetId={selectedDatasetId}
+      onBack={() => {
+        setShowQuality(false)
+        setShowDatasets(true)
       }}
     />
   )
@@ -63,9 +153,15 @@ if (showDatasets) {
   return (
     <MyDatasets
       onBack={() => setShowDatasets(false)}
-      onDetect={() => {
+      onDetect={(datasetId) => {
+        setSelectedDatasetId(datasetId)
         setShowDatasets(false)
         setShowDetection(true)
+      }}
+      onQuality={(datasetId) => {
+        setSelectedDatasetId(datasetId)
+        setShowDatasets(false)
+        setShowQuality(true)
       }}
     />
   )
@@ -73,10 +169,15 @@ if (showDatasets) {
 if (showDetection) {
   return (
     <DuplicateDetection
+      datasetId={selectedDatasetId}
       onBack={() => setShowDetection(false)}
-      onReview={(group) =>
-        alert(`Reviewing duplicate group ${group.id}`)
-      }
+      onReview={(group) => {
+      console.log("Selected duplicate group:", group);
+
+      setSelectedDuplicateGroup(group);
+      setShowDetection(false);
+      setShowDiagnostics(true);
+}}
     />
   )
 }
@@ -179,28 +280,28 @@ if (showDetection) {
           <div className="stat-card">
             <div className="stat-icon blue">▤</div>
             <p>Total Datasets</p>
-            <h2>0</h2>
+            <h2>{stats.total_datasets}</h2>
             <span>Uploaded datasets</span>
           </div>
 
           <div className="stat-card">
             <div className="stat-icon orange">⌕</div>
             <p>Duplicates Detected</p>
-            <h2>0</h2>
+            <h2>{stats.duplicates_detected}</h2>
             <span>Matching records found</span>
           </div>
 
           <div className="stat-card">
             <div className="stat-icon green">✓</div>
             <p>Records Repaired</p>
-            <h2>0</h2>
+            <h2>{stats.records_repaired}</h2>
             <span>Duplicates resolved</span>
           </div>
 
           <div className="stat-card">
             <div className="stat-icon purple">⇄</div>
             <p>Safe Merges</p>
-            <h2>0</h2>
+            <h2>{stats.safe_merges}</h2>
             <span>Validated merge operations</span>
           </div>
         </section>
@@ -297,14 +398,28 @@ if (showDetection) {
               </thead>
 
               <tbody>
-                <tr>
-                  <td colSpan="4" className="empty-state">
-                    <div className="empty-icon">▤</div>
-                    <strong>No datasets uploaded yet</strong>
-                    <p>Upload a CSV file to get started.</p>
-                  </td>
-                </tr>
-              </tbody>
+  {datasets.length > 0 ? (
+    [...datasets]
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .slice(0, 5)
+      .map((dataset) => (
+        <tr key={dataset.id}>
+          <td>{dataset.dataset_name}</td>
+          <td>{dataset.row_count}</td>
+          <td>{duplicateCounts[dataset.id] ?? 0}</td>
+          <td>{dataset.status}</td>
+        </tr>
+      ))
+  ) : (
+    <tr>
+      <td colSpan="4" className="empty-state">
+        <div className="empty-icon">▤</div>
+        <strong>No datasets uploaded yet</strong>
+        <p>Upload a CSV file to get started.</p>
+      </td>
+    </tr>
+  )}
+</tbody>
             </table>
           </div>
         </section>

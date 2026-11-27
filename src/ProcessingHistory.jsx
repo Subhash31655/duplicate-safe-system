@@ -1,43 +1,86 @@
-function ProcessingHistory({ onBack }) {
-  const history = [
-    {
-      id: 'JOB-001',
-      dataset: 'customers.csv',
-      records: 1250,
-      duplicates: 32,
-      merged: 32,
-      status: 'Completed',
-      date: '22 Sep 2026',
-      time: '10:42 AM',
-    },
-    {
-      id: 'JOB-002',
-      dataset: 'employees.csv',
-      records: 850,
-      duplicates: 18,
-      merged: 18,
-      status: 'Completed',
-      date: '21 Sep 2026',
-      time: '03:15 PM',
-    },
-    {
-      id: 'JOB-003',
-      dataset: 'students.csv',
-      records: 2100,
-      duplicates: 45,
-      merged: 0,
-      status: 'Pending',
-      date: '20 Sep 2026',
-      time: '11:30 AM',
-    },
-  ]
+
+import { useEffect, useState } from 'react'
+
+function ProcessingHistory({ datasetId, onBack }) {
+  const [history, setHistory] = useState([])
+  const [totalJobs, setTotalJobs] = useState(0)
+  const [mergeResults, setMergeResults] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!datasetId) {
+      setError('Please select a dataset first.')
+      setLoading(false)
+      return
+    }
+
+    const fetchHistory = async () => {
+      try {
+        setLoading(true)
+        setError('')
+
+      const [historyResponse, mergeResponse] = await Promise.all([
+          fetch(`http://127.0.0.1:8000/datasets/${datasetId}/processing-history`),
+          fetch(`http://127.0.0.1:8000/datasets/${datasetId}/merge-results`)
+        ])
+
+        if (!historyResponse.ok || !mergeResponse.ok) {
+          throw new Error('Failed to fetch processing history.')
+        }
+
+        const historyData = await historyResponse.json()
+        const mergeData = await mergeResponse.json()
+
+        setHistory(historyData.history || [])
+        setTotalJobs(historyData.total_jobs || 0)
+        setMergeResults(mergeData.results || [])
+      } catch (err) {
+        setError(err.message || 'Something went wrong.')
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchHistory()
+  }, [datasetId])
+
+  const completedJobs = history.filter(
+    job => job.status?.toLowerCase() === 'completed'
+  ).length
+
+  const recordsProcessed = history.reduce(
+    (total, job) => total + (job.processed_records || 0),
+    0
+  )
+
+  const duplicatesResolved = mergeResults.reduce(
+    (total, result) => total + (result.duplicates_removed || 0),
+    0
+  )
+
+  const formatDate = (dateString) => {
+    if (!dateString) return { date: '-', time: '-' }
+
+    const date = new Date(dateString)
+
+    return {
+      date: date.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      }),
+      time: date.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    }
+  }
 
   return (
     <div className="module-page">
 
-      {/* Header */}
       <div className="module-header">
-
         <button className="back-button" onClick={onBack}>
           ← Dashboard
         </button>
@@ -48,166 +91,184 @@ function ProcessingHistory({ onBack }) {
             View previous duplicate detection and data merge operations.
           </p>
         </div>
-
       </div>
 
-      {/* Summary Cards */}
-      <div className="detection-summary">
-
-        <div className="summary-card">
-          <span>Total Jobs</span>
-          <strong>3</strong>
+      {loading ? (
+        <div className="dataset-card">
+          <p>Loading processing history...</p>
         </div>
-
-        <div className="summary-card">
-          <span>Completed</span>
-          <strong>2</strong>
+      ) : error ? (
+        <div className="dataset-card">
+          <p>{error}</p>
+          <button onClick={() => window.location.reload()}>
+            Retry
+          </button>
         </div>
+      ) : (
+        <>
+          <div className="detection-summary">
 
-        <div className="summary-card">
-          <span>Records Processed</span>
-          <strong>4,200</strong>
-        </div>
+            <div className="summary-card">
+              <span>Total Jobs</span>
+              <strong>{totalJobs}</strong>
+            </div>
 
-        <div className="summary-card">
-          <span>Duplicates Resolved</span>
-          <strong>50</strong>
-        </div>
+            <div className="summary-card">
+              <span>Completed</span>
+              <strong>{completedJobs}</strong>
+            </div>
 
-      </div>
+            <div className="summary-card">
+              <span>Records Processed</span>
+              <strong>{recordsProcessed.toLocaleString('en-IN')}</strong>
+            </div>
 
-      {/* Processing History Table */}
-      <div className="dataset-card">
+            <div className="summary-card">
+              <span>Duplicates Resolved</span>
+              <strong>{duplicatesResolved}</strong>
+            </div>
 
-        <div className="dataset-title">
-          <div>
-            <h2>Processing Jobs</h2>
+          </div>
+
+          <div className="dataset-card">
+
+            <div className="dataset-title">
+              <div>
+                <h2>Processing Jobs</h2>
+                <p className="table-subtitle">
+                  History of dataset processing and safe merge operations.
+                </p>
+              </div>
+            </div>
+
+            <div className="history-table-wrapper">
+
+              <table className="dataset-table">
+
+                <thead>
+                  <tr>
+                    <th>Job ID</th>
+                    <th>Operation</th>
+                    <th>Total Records</th>
+                    <th>Processed Records</th>
+                    <th>Status</th>
+                    <th>Date</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+
+                  {history.length === 0 ? (
+                    <tr>
+                      <td colSpan="6">No processing history available.</td>
+                    </tr>
+                  ) : (
+                    history.map((job) => {
+                      const formatted = formatDate(job.created_at)
+
+                      return (
+                        <tr key={job.job_id}>
+                          <td>
+                            <strong>JOB-{job.job_id}</strong>
+                          </td>
+
+                          <td>
+                            {job.job_type === 'safe_merge'
+                              ? 'Safe Merge'
+                              : job.job_type === 'duplicate_detection'
+                                ? 'Duplicate Detection'
+                                : job.job_type}
+                          </td>
+
+                          <td>{job.total_records ?? 0}</td>
+
+                          <td>{job.processed_records ?? 0}</td>
+
+                          <td>
+                            <span
+                              className={`status ${job.status?.toLowerCase()}`}
+                            >
+                              {job.status}
+                            </span>
+                          </td>
+
+                          <td>
+                            <div className="history-date">
+                              <strong>{formatted.date}</strong>
+                              <span>{formatted.time}</span>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+
+                </tbody>
+
+              </table>
+
+            </div>
+          </div>
+
+          <div className="dataset-card">
+
+            <h2>Processing Workflow</h2>
+
             <p className="table-subtitle">
-              History of dataset processing and safe merge operations.
+              Each processing job follows the same data quality workflow.
             </p>
-          </div>
-        </div>
 
-        <div className="history-table-wrapper">
+            <div className="history-flow">
 
-          <table className="dataset-table">
+              <div className="history-step">
+                <div className="history-step-number">1</div>
+                <strong>Upload</strong>
+                <span>Dataset received</span>
+              </div>
 
-            <thead>
-              <tr>
-                <th>Job ID</th>
-                <th>Dataset</th>
-                <th>Records</th>
-                <th>Duplicates</th>
-                <th>Merged</th>
-                <th>Status</th>
-                <th>Date</th>
-              </tr>
-            </thead>
+              <div className="history-arrow">→</div>
 
-            <tbody>
+              <div className="history-step">
+                <div className="history-step-number">2</div>
+                <strong>Detection</strong>
+                <span>Find duplicates</span>
+              </div>
 
-              {history.map((job) => (
-                <tr key={job.id}>
+              <div className="history-arrow">→</div>
 
-                  <td>
-                    <strong>{job.id}</strong>
-                  </td>
+              <div className="history-step">
+                <div className="history-step-number">3</div>
+                <strong>Diagnostics</strong>
+                <span>Analyze conflicts</span>
+              </div>
 
-                  <td>{job.dataset}</td>
+              <div className="history-arrow">→</div>
 
-                  <td>{job.records}</td>
+              <div className="history-step">
+                <div className="history-step-number">4</div>
+                <strong>Repair</strong>
+                <span>Resolve conflicts</span>
+              </div>
 
-                  <td>{job.duplicates}</td>
+              <div className="history-arrow">→</div>
 
-                  <td>{job.merged}</td>
+              <div className="history-step">
+                <div className="history-step-number">5</div>
+                <strong>Merge</strong>
+                <span>Validate & merge</span>
+              </div>
 
-                  <td>
-                    <span
-                      className={`status ${
-                        job.status.toLowerCase()
-                      }`}
-                    >
-                      {job.status}
-                    </span>
-                  </td>
+            </div>
 
-                  <td>
-                    <div className="history-date">
-                      <strong>{job.date}</strong>
-                      <span>{job.time}</span>
-                    </div>
-                  </td>
-
-                </tr>
-              ))}
-
-            </tbody>
-
-          </table>
-
-        </div>
-
-      </div>
-
-      {/* Processing Flow */}
-      <div className="dataset-card">
-
-        <h2>Processing Workflow</h2>
-
-        <p className="table-subtitle">
-          Each processing job follows the same data quality workflow.
-        </p>
-
-        <div className="history-flow">
-
-          <div className="history-step">
-            <div className="history-step-number">1</div>
-            <strong>Upload</strong>
-            <span>Dataset received</span>
           </div>
 
-          <div className="history-arrow">→</div>
-
-          <div className="history-step">
-            <div className="history-step-number">2</div>
-            <strong>Detection</strong>
-            <span>Find duplicates</span>
+          <div className="detection-footer">
+            Showing {history.length} processing jobs for Dataset ID {datasetId}.
           </div>
-
-          <div className="history-arrow">→</div>
-
-          <div className="history-step">
-            <div className="history-step-number">3</div>
-            <strong>Diagnostics</strong>
-            <span>Analyze conflicts</span>
-          </div>
-
-          <div className="history-arrow">→</div>
-
-          <div className="history-step">
-            <div className="history-step-number">4</div>
-            <strong>Repair</strong>
-            <span>Resolve conflicts</span>
-          </div>
-
-          <div className="history-arrow">→</div>
-
-          <div className="history-step">
-            <div className="history-step-number">5</div>
-            <strong>Merge</strong>
-            <span>Validate & merge</span>
-          </div>
-
-        </div>
-
-      </div>
-
-      <div className="detection-footer">
-        Showing sample processing history for the frontend demonstration.
-      </div>
+        </>
+      )}
 
     </div>
   )
 }
-
 export default ProcessingHistory

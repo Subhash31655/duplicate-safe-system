@@ -38,3 +38,11 @@ backend/venv/
 
 .DS_Store
 Thumbs.db
+
+# =========================
+# Uploaded, cleaned & backup artifacts
+# =========================
+
+backend/uploads/
+backend/cleaned/
+*.dump

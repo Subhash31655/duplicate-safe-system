@@ -5,8 +5,9 @@ function UploadDataset({ onBack }) {
   const [file, setFile] = useState(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [loading, setLoading] = useState(false)
 
-  const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10 MB
+  const MAX_FILE_SIZE = 10 * 1024 * 1024
 
   function handleFileChange(event) {
     const selectedFile = event.target.files[0]
@@ -32,7 +33,7 @@ function UploadDataset({ onBack }) {
     setFile(selectedFile)
   }
 
-  function handleUpload(event) {
+  async function handleUpload(event) {
     event.preventDefault()
 
     if (!file) {
@@ -41,7 +42,43 @@ function UploadDataset({ onBack }) {
     }
 
     setError('')
-    setSuccess(`"${file.name}" is ready for upload.`)
+    setSuccess('')
+    setLoading(true)
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const response = await fetch(
+        'http://127.0.0.1:8000/datasets/upload',
+        {
+          method: 'POST',
+          body: formData
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Dataset upload failed.')
+      }
+
+      setSuccess(
+        `Upload successful! Dataset ID: ${data.dataset_id}. Rows: ${data.row_count}.`
+      )
+
+      setFile(null)
+      event.target.reset()
+
+    } catch (err) {
+      setError(
+        err.message === 'Failed to fetch'
+          ? 'Cannot connect to the backend. Please check that FastAPI is running.'
+          : err.message
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -78,7 +115,9 @@ function UploadDataset({ onBack }) {
             />
           </label>
 
-          <p className="file-hint">CSV format · Maximum file size: 10 MB</p>
+          <p className="file-hint">
+            CSV format · Maximum file size: 10 MB
+          </p>
 
           {file && (
             <div className="selected-file">
@@ -96,9 +135,9 @@ function UploadDataset({ onBack }) {
           <button
             type="submit"
             className="upload-submit"
-            disabled={!file}
+            disabled={!file || loading}
           >
-            Upload Dataset
+            {loading ? 'Uploading...' : 'Upload Dataset'}
           </button>
         </form>
       </main>

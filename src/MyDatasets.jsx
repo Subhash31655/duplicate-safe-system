@@ -1,30 +1,37 @@
-function MyDatasets({ onBack, onDetect }) {
-  const datasets = [
-    {
-      id: 1,
-      name: 'customers.csv',
-      records: 1250,
-      duplicates: 32,
-      status: 'Ready',
-      uploaded: '22 Sep 2026',
-    },
-    {
-      id: 2,
-      name: 'employees.csv',
-      records: 850,
-      duplicates: 18,
-      status: 'Processed',
-      uploaded: '21 Sep 2026',
-    },
-    {
-      id: 3,
-      name: 'students.csv',
-      records: 2100,
-      duplicates: 45,
-      status: 'Pending',
-      uploaded: '20 Sep 2026',
-    },
-  ]
+
+import { useEffect, useState, useCallback } from 'react'
+
+function MyDatasets({ onBack, onDetect, onQuality }) {
+  const [datasets, setDatasets] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const fetchDatasets = useCallback(async () => {
+    try {
+      setLoading(true)
+      setError('')
+
+      const response = await fetch(
+        'http://127.0.0.1:8000/datasets'
+      )
+
+      if (!response.ok) {
+        throw new Error('Failed to load datasets.')
+      }
+
+      const data = await response.json()
+
+      setDatasets(Array.isArray(data) ? data : data.datasets || [])
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchDatasets()
+  }, [fetchDatasets])
 
   return (
     <div className="module-page">
@@ -42,45 +49,77 @@ function MyDatasets({ onBack, onDetect }) {
       <div className="dataset-card">
         <div className="dataset-title">
           <h2>Available Datasets</h2>
-          <button className="upload-new">+ Upload New</button>
+
+          <button
+            className="action-btn"
+            onClick={fetchDatasets}
+            disabled={loading}
+          >
+            {loading ? 'Refreshing...' : '↻ Refresh'}
+          </button>
         </div>
 
-        <table className="dataset-table">
-          <thead>
-            <tr>
-              <th>Dataset</th>
-              <th>Records</th>
-              <th>Duplicates</th>
-              <th>Status</th>
-              <th>Uploaded</th>
-              <th>Action</th>
-            </tr>
-          </thead>
+        {loading && <p>Loading datasets...</p>}
 
-          <tbody>
-            {datasets.map((data) => (
-              <tr key={data.id}>
-                <td>{data.name}</td>
-                <td>{data.records}</td>
-                <td>{data.duplicates}</td>
-                <td>
-                  <span className={`status ${data.status.toLowerCase()}`}>
-                    {data.status}
-                  </span>
-                </td>
-                <td>{data.uploaded}</td>
-                <td>
-                  <button
-                    className="action-btn"
-                    onClick={onDetect}
-                  >
-                    View / Detect
-                  </button>
-                </td>
+        {error && <p className="upload-error">{error}</p>}
+
+        {!loading && !error && (
+          <table className="dataset-table">
+            <thead>
+              <tr>
+                <th>Dataset</th>
+                <th>Records</th>
+                <th>Status</th>
+                <th>Uploaded</th>
+                <th>Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+
+            <tbody>
+              {datasets.length === 0 ? (
+                <tr>
+                  <td colSpan="5">
+                    No datasets uploaded yet.
+                  </td>
+                </tr>
+              ) : (
+                datasets.map((data) => (
+                  <tr key={data.id}>
+                    <td>{data.file_name}</td>
+                    <td>{data.row_count}</td>
+                    <td>
+                      <span className={`status ${(data.status || 'uploaded').toLowerCase()}`}>
+                        {data.status || 'Uploaded'}
+                      </span>
+                    </td>
+                    <td>
+                      {data.created_at
+                        ? new Date(data.created_at).toLocaleDateString()
+                        : '-'}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          className="action-btn"
+                          onClick={() => onDetect(data.id)}
+                        >
+                          View / Detect
+                        </button>
+
+                        <button
+                          className="action-btn"
+                          onClick={() => onQuality(data.id)}
+                        >
+                          Quality Report
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   )
