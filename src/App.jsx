@@ -1,19 +1,38 @@
 import Dashboard from './Dashboard'
 import { useState } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
 import './App.css'
 
 function App() {
   const [isSignUp, setIsSignUp] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const navigate = useNavigate()
+  const location = useLocation()
+
   if (isLoggedIn) {
-  return <Dashboard onLogout={() => setIsLoggedIn(false)} />
-}
+    return (
+      <Dashboard
+        onLogout={() => {
+          setIsLoggedIn(false)
+          navigate('/', { replace: true })
+        }}
+      />
+    )
+  }
+
   return (
     <div className="auth-page">
       {/* Header */}
       <header className="auth-header">
-        <a href="/" className="brand">
+        <a
+          href="/"
+          className="brand"
+          onClick={(e) => {
+            e.preventDefault()
+            navigate('/')
+          }}
+        >
           <span className="brand-icon">▤</span>
           <span>
             Duplicate<span className="brand-blue">Safe</span>
@@ -53,6 +72,13 @@ function App() {
   onSubmit={(e) => {
     e.preventDefault()
     setIsLoggedIn(true)
+    if (
+      location.pathname === '/' ||
+      location.pathname === '/login' ||
+      location.pathname === '/signup'
+    ) {
+      navigate('/dashboard')
+    }
   }}
 >
           

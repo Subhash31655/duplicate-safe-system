@@ -1,7 +1,6 @@
 
 import { useState } from 'react'
-
-const API_URL = 'http://127.0.0.1:8000'
+import { apiClient } from './api/client'
 
 function SafeDataMerge({
   datasetId,
@@ -47,38 +46,12 @@ function SafeDataMerge({
       setMergedRecord(null)
 
       // Step 1: Perform backend safe merge validation
-      const mergeResponse = await fetch(
-        `${API_URL}/duplicate-groups/${groupId}/merge`,
-        { method: 'POST' }
-      )
-
-      const mergeData = await mergeResponse.json()
-
-      if (!mergeResponse.ok) {
-        throw new Error(
-          typeof mergeData.detail === 'string'
-            ? mergeData.detail
-            : JSON.stringify(mergeData.detail || mergeData)
-        )
-      }
+      const mergeData = await apiClient.mergeDuplicateGroup(groupId)
 
       setMergedRecord(mergeData.merged_record)
 
       // Step 2: Generate the cleaned CSV and save merge results
-      const cleanedResponse = await fetch(
-        `${API_URL}/datasets/${datasetId}/generate-cleaned`,
-        { method: 'POST' }
-      )
-
-      const cleanedData = await cleanedResponse.json()
-
-      if (!cleanedResponse.ok) {
-        throw new Error(
-          typeof cleanedData.detail === 'string'
-            ? cleanedData.detail
-            : JSON.stringify(cleanedData.detail || cleanedData)
-        )
-      }
+      const cleanedData = await apiClient.generateCleanedDataset(datasetId)
 
       setMergeResult(cleanedData)
       setMergeStatus('completed')

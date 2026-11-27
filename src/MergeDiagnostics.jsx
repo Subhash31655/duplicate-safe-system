@@ -1,7 +1,6 @@
 
 import { useEffect, useState } from 'react'
-
-const API_URL = 'http://127.0.0.1:8000'
+import { apiClient } from './api/client'
 
 function MergeDiagnostics({
   datasetId,
@@ -46,36 +45,18 @@ function MergeDiagnostics({
         setLoading(true)
         setError('')
 
-        const diagnoseResponse = await fetch(
-          `${API_URL}/duplicate-groups/${groupId}/diagnose`,
-          { method: 'POST' }
-        )
-
-        if (!diagnoseResponse.ok) {
-          throw new Error('Unable to diagnose duplicate records.')
-        }
-
-        const diagnoseData = await diagnoseResponse.json()
+        const diagnoseData = await apiClient.diagnoseDuplicateGroup(groupId)
 
         let currentDiagnostics = diagnoseData.diagnostics || []
 
         // Request automated repair suggestions.
         // Request repair suggestions only for pending diagnostics.
-          const hasPendingDiagnostics = currentDiagnostics.some(
-            item => item.status !== 'approved'
-          )
+        const hasPendingDiagnostics = currentDiagnostics.some(
+          item => item.status !== 'approved'
+        )
 
-          if (hasPendingDiagnostics) {
-            const repairResponse = await fetch(
-              `${API_URL}/duplicate-groups/${groupId}/repair`,
-              { method: 'POST' }
-            )
-
-          if (!repairResponse.ok) {
-            throw new Error('Diagnostics completed, but repair suggestions could not be loaded.')
-          }
-
-          const repairData = await repairResponse.json()
+        if (hasPendingDiagnostics) {
+          const repairData = await apiClient.repairDuplicateGroup(groupId)
 
           // Use updated diagnostic details if the repair API returns them.
           const repairedDiagnostics =
@@ -128,23 +109,12 @@ function MergeDiagnostics({
     try {
       setApprovingId(diagnostic.id)
 
-      const response = await fetch(
-        `${API_URL}/diagnostics/${diagnostic.id}/approve?approved_value=${encodeURIComponent(approvedValue)}`,
-        { method: 'PUT' }
+      const data = await apiClient.approveDiagnostic(
+        diagnostic.id,
+        approvedValue
       )
 
-      const data = await response.json()
-
       console.log('Approval API response:', data)
-
-      if (!response.ok) {
-        const errorMessage =
-          typeof data.detail === 'string'
-            ? data.detail
-            : JSON.stringify(data.detail || data)
-
-        throw new Error(errorMessage || 'Unable to approve this repair.')
-      }
 
       setDiagnostics(previous =>
         previous.map(item =>

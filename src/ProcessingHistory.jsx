@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from 'react'
+import { apiClient } from './api/client'
 
 function ProcessingHistory({ datasetId, onBack }) {
   const [history, setHistory] = useState([])
@@ -17,17 +18,10 @@ function ProcessingHistory({ datasetId, onBack }) {
 
     const fetchHistory = async () => {
       try {
-        const [historyResponse, mergeResponse] = await Promise.all([
-          fetch(`http://127.0.0.1:8000/datasets/${datasetId}/processing-history`),
-          fetch(`http://127.0.0.1:8000/datasets/${datasetId}/merge-results`)
+        const [historyData, mergeData] = await Promise.all([
+          apiClient.getProcessingHistory(datasetId),
+          apiClient.getMergeResults(datasetId)
         ])
-
-        if (!historyResponse.ok || !mergeResponse.ok) {
-          throw new Error('Failed to fetch processing history.')
-        }
-
-        const historyData = await historyResponse.json()
-        const mergeData = await mergeResponse.json()
 
         if (cancelled) return
 

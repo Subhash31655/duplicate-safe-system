@@ -1,5 +1,6 @@
 
 import { useState } from 'react'
+import { apiClient } from './api/client'
 
 function UploadDataset({ onBack }) {
   const [file, setFile] = useState(null)
@@ -46,22 +47,7 @@ function UploadDataset({ onBack }) {
     setLoading(true)
 
     try {
-      const formData = new FormData()
-      formData.append('file', file)
-
-      const response = await fetch(
-        'http://127.0.0.1:8000/datasets/upload',
-        {
-          method: 'POST',
-          body: formData
-        }
-      )
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Dataset upload failed.')
-      }
+      const data = await apiClient.uploadDataset(file)
 
       setSuccess(
         `Upload successful! Dataset ID: ${data.dataset_id}. Rows: ${data.row_count}.`

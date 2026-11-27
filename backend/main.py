@@ -1,3 +1,11 @@
+import os
+import sys
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
 import pandas as pd
 from decimal import Decimal, InvalidOperation
 from data_quality import generate_quality_report
@@ -9,12 +17,10 @@ from safe_merge import safe_merge_records
 from automated_repair import suggest_repair
 import json
 from merge_diagnostics import diagnose_duplicate_group
-import os
 import csv
 from fastapi import UploadFile, File, HTTPException, Body
 from fastapi import FastAPI, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func
 from sqlalchemy import func
 from duplicate_detection import detect_duplicates as run_duplicate_detection
 from database import SessionLocal
@@ -173,67 +179,12 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         "safe_merges": safe_merges
     }
 
-# Dashboard statistics
-@app.get("/dashboard/stats")
-def get_dashboard_stats(db: Session = Depends(get_db)):
 
-    # 1. Total uploaded datasets
-    total_datasets = db.query(
-        models.Dataset
-    ).count()
-
-    # 2. Get the latest duplicate detection job for each dataset
-    latest_jobs = (
-        db.query(
-            models.ProcessingJob.dataset_id,
-            func.max(models.ProcessingJob.id).label("latest_job_id")
-        )
-        .filter(
-            models.ProcessingJob.job_type == "duplicate_detection",
-            models.ProcessingJob.status == "completed"
-        )
-        .group_by(models.ProcessingJob.dataset_id)
-        .subquery()
-    )
-
-    latest_duplicate_groups = db.query(
-        models.DuplicateGroup
-    ).join(
-        latest_jobs,
-        models.DuplicateGroup.job_id == latest_jobs.c.latest_job_id
-    ).all()
-
-    duplicates_detected = sum(
-        max(group.duplicate_count - 1, 0)
-        for group in latest_duplicate_groups
-    )
-
-    # 3. Completed safe merge results
-    completed_merges = db.query(
-        models.MergeResult
-    ).filter(
-        models.MergeResult.status == "completed"
-    ).all()
-
-    safe_merges = len(completed_merges)
-
-    # Number of duplicate records removed in completed merges
-    records_repaired = sum(
-        result.duplicates_removed
-        for result in completed_merges
-    )
-
-    return {
-        "total_datasets": total_datasets,
-        "duplicates_detected": duplicates_detected,
-        "records_repaired": records_repaired,
-        "safe_merges": safe_merges
-    }
-
-
-# Create folder to store uploaded CSV files
-UPLOAD_DIR = "uploads"
+# Create folders to store uploaded and cleaned CSV files
+UPLOAD_DIR = str(BASE_DIR / "uploads")
+CLEANED_DIR = str(BASE_DIR / "cleaned")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(CLEANED_DIR, exist_ok=True)
 
 
 # Upload CSV dataset
@@ -994,7 +945,7 @@ def generate_cleaned(
         )
 
         # 6. Save cleaned CSV
-        cleaned_dir = "cleaned"
+        cleaned_dir = CLEANED_DIR
         os.makedirs(cleaned_dir, exist_ok=True)
 
         cleaned_filename = f"cleaned_dataset_{dataset_id}.csv"
@@ -1240,7 +1191,7 @@ def generate_cleaned_bulk(
             )
 
         # Write to a temporary file before replacing the output
-        cleaned_dir = "cleaned"
+        cleaned_dir = CLEANED_DIR
         os.makedirs(cleaned_dir, exist_ok=True)
 
         cleaned_filename = f"cleaned_dataset_{dataset_id}.csv"
@@ -1332,7 +1283,7 @@ def download_cleaned(
 
     # Locate cleaned CSV
     cleaned_path = os.path.join(
-        "cleaned",
+        CLEANED_DIR,
         f"cleaned_dataset_{dataset_id}.csv"
     )
 
@@ -1570,7 +1521,7 @@ def download_quality_report_pdf(
 def get_quality_file_path(dataset):
     # Prefer the manually corrected dataset
     repaired_path = os.path.join(
-        "cleaned",
+        CLEANED_DIR,
         f"quality_repaired_dataset_{dataset.id}.csv"
     )
 
@@ -1579,7 +1530,7 @@ def get_quality_file_path(dataset):
 
     # Otherwise use the safe-merged dataset
     cleaned_path = os.path.join(
-        "cleaned",
+        CLEANED_DIR,
         f"cleaned_dataset_{dataset.id}.csv"
     )
 
@@ -1695,7 +1646,7 @@ def update_quality_record(
             df.at[row_index, column] = str(value).strip()
 
         # Save corrections separately
-        cleaned_dir = "cleaned"
+        cleaned_dir = CLEANED_DIR
         os.makedirs(cleaned_dir, exist_ok=True)
 
         repaired_path = os.path.join(
@@ -1741,7 +1692,7 @@ def download_quality_csv(
         )
 
     repaired_path = os.path.join(
-        "cleaned",
+        CLEANED_DIR,
         f"quality_repaired_dataset_{dataset_id}.csv"
     )
 

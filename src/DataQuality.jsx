@@ -1,11 +1,12 @@
 
 import { useEffect, useState, useCallback } from 'react'
+import { apiClient } from './api/client'
 
 function DataQuality({ datasetId, onBack }) {
   const [report, setReport] = useState(null)
   const [records, setRecords] = useState([])
   const [columns, setColumns] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(datasetId))
   const [recordsLoading, setRecordsLoading] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -23,15 +24,7 @@ function DataQuality({ datasetId, onBack }) {
         : '#dc2626'
 
   const loadReport = useCallback(async () => {
-    const response = await fetch(
-      `http://127.0.0.1:8000/datasets/${datasetId}/quality-report`
-    )
-
-    if (!response.ok) {
-      throw new Error('Failed to generate quality report.')
-    }
-
-    const data = await response.json()
+    const data = await apiClient.getQualityReport(datasetId)
     setReport(data)
   }, [datasetId])
 
@@ -39,15 +32,7 @@ function DataQuality({ datasetId, onBack }) {
     setRecordsLoading(true)
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/datasets/${datasetId}/quality-records`
-      )
-
-      if (!response.ok) {
-        throw new Error('Failed to retrieve dataset records.')
-      }
-
-      const data = await response.json()
+      const data = await apiClient.getQualityRecords(datasetId)
 
       setRecords(data.records)
       setColumns(data.columns)
@@ -57,21 +42,42 @@ function DataQuality({ datasetId, onBack }) {
   }, [datasetId])
 
   useEffect(() => {
+    if (!datasetId) {
+      return
+    }
+
+    let cancelled = false
+
     async function initialize() {
       try {
-        setLoading(true)
-        setError('')
+        const [reportData, recordsData] = await Promise.all([
+          apiClient.getQualityReport(datasetId),
+          apiClient.getQualityRecords(datasetId)
+        ])
 
-        await Promise.all([loadReport(), loadRecords()])
+        if (cancelled) return
+
+        setReport(reportData)
+        setRecords(recordsData.records)
+        setColumns(recordsData.columns)
+        setError('')
       } catch (err) {
-        setError(err.message)
+        if (!cancelled) {
+          setError(err.message)
+        }
       } finally {
-        setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+        }
       }
     }
 
     initialize()
-  }, [loadReport, loadRecords])
+
+    return () => {
+      cancelled = true
+    }
+  }, [datasetId])
 
   function startEditing(record) {
     setEditingRow(record.row_index)
@@ -98,24 +104,7 @@ function DataQuality({ datasetId, onBack }) {
       setError('')
       setSuccess('')
 
-      const response = await fetch(
-        `http://127.0.0.1:8000/datasets/${datasetId}/quality-records/${rowIndex}`,
-        {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            values: draft
-          })
-        }
-      )
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Failed to save corrections.')
-      }
+      await apiClient.updateQualityRecord(datasetId, rowIndex, draft)
 
       setSuccess('Record updated successfully!')
 
@@ -130,6 +119,11 @@ function DataQuality({ datasetId, onBack }) {
     }
   }
 
+  const effectiveError = !datasetId
+    ? 'Please select a dataset from My Datasets first.'
+    : error
+  const effectiveLoading = Boolean(datasetId) && loading
+
   return (
     <div className="module-page">
       <div className="module-header">
@@ -143,9 +137,9 @@ function DataQuality({ datasetId, onBack }) {
         </div>
       </div>
 
-      {loading && <p>Generating quality report...</p>}
+      {effectiveLoading && <p>Generating quality report...</p>}
 
-      {error && <p className="upload-error">{error}</p>}
+      {effectiveError && <p className="upload-error">{effectiveError}</p>}
 
       {success && (
         <p style={{ color: '#16a34a', fontWeight: '600' }}>
@@ -159,14 +153,14 @@ function DataQuality({ datasetId, onBack }) {
             <h2>{report.dataset_name}</h2>
 
             <a
-              href={`http://127.0.0.1:8000/datasets/${datasetId}/quality-report/pdf`}
+              href={apiClient.getQualityReportPdfUrl(datasetId)}
               className="download-pdf-button"
               download
             >
               ↓ Download PDF Report
             </a>
             <a
-              href={`http://127.0.0.1:8000/datasets/${datasetId}/download-quality-csv`}
+              href={apiClient.getQualityCsvDownloadUrl(datasetId)}
               className="download-pdf-button"
               download
             >

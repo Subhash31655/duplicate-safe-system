@@ -1,4 +1,6 @@
 import { useState, useRef } from 'react'
+import { apiClient } from './api/client'
+
 function DuplicateDetection({ datasetId, onBack, onReview }) {
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -12,18 +14,7 @@ function DuplicateDetection({ datasetId, onBack, onReview }) {
     setError('')
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/datasets/${datasetId}/detect-duplicates`,
-        {
-          method: 'POST'
-        }
-      )
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Duplicate detection failed.')
-      }
+      const data = await apiClient.detectDuplicates(datasetId)
 
       setResult(data)
     } catch (err) {

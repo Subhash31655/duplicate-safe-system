@@ -1,5 +1,6 @@
 
 import { useEffect, useState, useCallback } from 'react'
+import { apiClient } from './api/client'
 
 function MyDatasets({ onBack, onDetect, onQuality }) {
   const [datasets, setDatasets] = useState([])
@@ -7,15 +8,7 @@ function MyDatasets({ onBack, onDetect, onQuality }) {
   const [error, setError] = useState('')
 
   const loadDatasets = useCallback(async () => {
-    const response = await fetch(
-      'http://127.0.0.1:8000/datasets'
-    )
-
-    if (!response.ok) {
-      throw new Error('Failed to load datasets.')
-    }
-
-    const data = await response.json()
+    const data = await apiClient.getDatasets()
 
     return Array.isArray(data) ? data : data.datasets || []
   }, [])

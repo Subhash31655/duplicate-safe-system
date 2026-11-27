@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from "react";
+import { apiClient } from "./api/client";
 
 function MergeResults({ datasetId, onBack }) {
   const [result, setResult] = useState(null);
@@ -15,15 +16,7 @@ function MergeResults({ datasetId, onBack }) {
 
     const fetchMergeResults = async () => {
       try {
-        const response = await fetch(
-          `http://127.0.0.1:8000/datasets/${datasetId}/merge-results`
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(data.detail || "Failed to fetch merge results");
-        }
+        const data = await apiClient.getMergeResults(datasetId);
 
         if (cancelled) return;
 
@@ -90,8 +83,7 @@ function MergeResults({ datasetId, onBack }) {
     );
   }
 
-  const downloadUrl =
-    `http://127.0.0.1:8000/datasets/${datasetId}/download-cleaned`;
+  const downloadUrl = apiClient.getCleanedDownloadUrl(datasetId);
 
   return (
     <div className="module-page">

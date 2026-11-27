@@ -1,6 +1,15 @@
 import './Dashboard.css'
 import UploadDataset from './UploadDataset'
 import { useState, useEffect } from 'react'
+import {
+  Routes,
+  Route,
+  Navigate,
+  Link,
+  useNavigate,
+  useLocation,
+  useParams
+} from 'react-router-dom'
 import MyDatasets from './MyDatasets'
 import DuplicateDetection from './DuplicateDetection'
 import MergeDiagnostics from './MergeDiagnostics'
@@ -8,180 +17,235 @@ import SafeDataMerge from './SafeDataMerge'
 import MergeResults from './MergeResults'
 import ProcessingHistory from './ProcessingHistory'
 import DataQuality from './DataQuality'
+import { apiClient } from './api/client'
+
+function DuplicateDetectionRoute({
+  selectedDatasetId,
+  onSelectDataset,
+  onSelectGroup
+}) {
+  const { datasetId: paramDatasetId } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+
+  return (
+    <DuplicateDetection
+      datasetId={resolvedDatasetId}
+      onBack={() =>
+        navigate(location.state?.from === 'datasets' ? '/datasets' : '/dashboard')
+      }
+      onReview={(group) => {
+        console.log('Selected duplicate group:', group)
+        onSelectDataset(resolvedDatasetId)
+        onSelectGroup(group)
+        navigate(
+          `/datasets/${resolvedDatasetId}/groups/${group.duplicate_group_id}/diagnostics`
+        )
+      }}
+    />
+  )
+}
+
+function MergeDiagnosticsRoute({
+  selectedDatasetId,
+  selectedDuplicateGroup
+}) {
+  const { datasetId: paramDatasetId, groupId: paramGroupId } = useParams()
+  const navigate = useNavigate()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+  const parsedGroupId = paramGroupId ? Number(paramGroupId) : null
+  const resolvedGroup =
+    selectedDuplicateGroup &&
+    (!parsedGroupId ||
+      selectedDuplicateGroup.duplicate_group_id === parsedGroupId)
+      ? selectedDuplicateGroup
+      : parsedGroupId
+        ? { duplicate_group_id: parsedGroupId, records: [] }
+        : null
+
+  return (
+    <MergeDiagnostics
+      datasetId={resolvedDatasetId}
+      duplicateGroup={resolvedGroup}
+      onBack={() =>
+        navigate(
+          resolvedDatasetId
+            ? `/datasets/${resolvedDatasetId}/duplicates`
+            : '/duplicates'
+        )
+      }
+      onMerge={() =>
+        navigate(
+          resolvedDatasetId ? `/datasets/${resolvedDatasetId}/merge` : '/merge'
+        )
+      }
+    />
+  )
+}
+
+function SafeDataMergeRoute({ selectedDatasetId, selectedDuplicateGroup }) {
+  const { datasetId: paramDatasetId } = useParams()
+  const navigate = useNavigate()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+  const groupId = selectedDuplicateGroup?.duplicate_group_id
+
+  return (
+    <SafeDataMerge
+      datasetId={resolvedDatasetId}
+      duplicateGroup={selectedDuplicateGroup}
+      onBack={() =>
+        navigate(
+          resolvedDatasetId && groupId
+            ? `/datasets/${resolvedDatasetId}/groups/${groupId}/diagnostics`
+            : '/diagnostics'
+        )
+      }
+      onResults={() =>
+        navigate(
+          resolvedDatasetId
+            ? `/datasets/${resolvedDatasetId}/results`
+            : '/results'
+        )
+      }
+    />
+  )
+}
+
+function MergeResultsRoute({ selectedDatasetId }) {
+  const { datasetId: paramDatasetId } = useParams()
+  const navigate = useNavigate()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+
+  return (
+    <MergeResults
+      datasetId={resolvedDatasetId}
+      onBack={() =>
+        navigate(
+          resolvedDatasetId ? `/datasets/${resolvedDatasetId}/merge` : '/merge'
+        )
+      }
+    />
+  )
+}
+
+function DataQualityRoute({ selectedDatasetId }) {
+  const { datasetId: paramDatasetId } = useParams()
+  const navigate = useNavigate()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+
+  return (
+    <DataQuality
+      datasetId={resolvedDatasetId}
+      onBack={() => navigate('/datasets')}
+    />
+  )
+}
+
+function ProcessingHistoryRoute({ selectedDatasetId }) {
+  const { datasetId: paramDatasetId } = useParams()
+  const navigate = useNavigate()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+
+  return (
+    <ProcessingHistory
+      datasetId={resolvedDatasetId}
+      onBack={() => navigate('/dashboard')}
+    />
+  )
+}
+
 function Dashboard({ onLogout }) {
-  const [showDiagnostics, setShowDiagnostics] = useState(false)
-  const [showDetection, setShowDetection] = useState(false)
-  const [showUpload, setShowUpload] = useState(false)
-  const [showDatasets, setShowDatasets] = useState(false)
-  const [showMerge, setShowMerge] = useState(false)
-  const [showResults, setShowResults] = useState(false)
-  const [showHistory, setShowHistory] = useState(false)
   const [selectedDatasetId, setSelectedDatasetId] = useState(null)
   const [selectedDuplicateGroup, setSelectedDuplicateGroup] = useState(null)
   const [duplicateCounts, setDuplicateCounts] = useState({})
   const [stats, setStats] = useState({
-  total_datasets: 0,
-  duplicates_detected: 0,
-  records_repaired: 0,
-  safe_merges: 0
-})
-  const [showQuality, setShowQuality] = useState(false)
+    total_datasets: 0,
+    duplicates_detected: 0,
+    records_repaired: 0,
+    safe_merges: 0
+  })
   const [datasets, setDatasets] = useState([])
-useEffect(() => {
-  fetch('http://127.0.0.1:8000/datasets/duplicate-counts')
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error('Failed to fetch duplicate counts')
-      }
-      return response.json()
-    })
-    .then((data) => {
-      const counts = {}
 
-      data.forEach((item) => {
-        counts[item.dataset_id] = item.duplicate_count
+  const navigate = useNavigate()
+  const location = useLocation()
+
+  useEffect(() => {
+    if (location.pathname !== '/dashboard') {
+      return
+    }
+
+    let cancelled = false
+
+    apiClient
+      .getDatasetDuplicateCounts()
+      .then((data) => {
+        if (cancelled) return
+        const counts = {}
+        data.forEach((item) => {
+          counts[item.dataset_id] = item.duplicate_count
+        })
+        setDuplicateCounts(counts)
+      })
+      .catch((error) => {
+        console.error('Duplicate counts error:', error)
       })
 
-      setDuplicateCounts(counts)
-    })
-    .catch((error) => {
-      console.error('Duplicate counts error:', error)
-    })
-}, [])
-// Fetch datasets
-useEffect(() => {
-  fetch('http://127.0.0.1:8000/datasets')
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error('Failed to fetch datasets')
-      }
-      return response.json()
-    })
-    .then((data) => {
-      setDatasets(data)
-    })
-    .catch((error) => {
-      console.error('Dashboard dataset error:', error)
-    })
-}, [])
+    apiClient
+      .getDatasets()
+      .then((data) => {
+        if (!cancelled) {
+          setDatasets(data)
+        }
+      })
+      .catch((error) => {
+        console.error('Dashboard dataset error:', error)
+      })
 
-// Fetch dashboard statistics
-useEffect(() => {
-  fetch('http://127.0.0.1:8000/dashboard/stats')
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error('Failed to fetch dashboard statistics')
-      }
-      return response.json()
-    })
-    .then((data) => {
-      console.log('Dashboard statistics:', data)
-      setStats(data)
-    })
-    .catch((error) => {
-      console.error('Dashboard statistics error:', error)
-    })
-}, [])
+    apiClient
+      .getDashboardStats()
+      .then((data) => {
+        if (!cancelled) {
+          console.log('Dashboard statistics:', data)
+          setStats(data)
+        }
+      })
+      .catch((error) => {
+        console.error('Dashboard statistics error:', error)
+      })
 
-  if (showUpload) {
-  return <UploadDataset onBack={() => setShowUpload(false)} />
-}
-if (showDiagnostics) {
-  return (
-    <MergeDiagnostics
-      datasetId={selectedDatasetId}
-      duplicateGroup={selectedDuplicateGroup}
-      onBack={() => {
-        setShowDiagnostics(false)
-        setShowDetection(true)
-      }}
-      onMerge={() => {
-        setShowDiagnostics(false)
-        setShowMerge(true)
-      }}
-    />
-  )
-}
-if (showHistory) {
-  return (
-    <ProcessingHistory
-      datasetId={selectedDatasetId}
-      onBack={() => setShowHistory(false)}
-    />
-  )
-}
-if (showMerge) {
-  return (
-    <SafeDataMerge
-      datasetId={selectedDatasetId}
-      duplicateGroup={selectedDuplicateGroup}
-      onBack={() => {
-        setShowMerge(false)
-        setShowDiagnostics(true)
-      }}
-      onResults={() => {
-        setShowMerge(false)
-        setShowResults(true)
-      }}
-    />
-  )
-}
+    return () => {
+      cancelled = true
+    }
+  }, [location.pathname])
 
-if (showResults) {
-  return (
-    <MergeResults
-      datasetId={selectedDatasetId}
-      onBack={() => {
-        setShowResults(false);
-        setShowMerge(true);
-      }}
-    />
-  );
-}
-if (showQuality) {
-  return (
-    <DataQuality
-      datasetId={selectedDatasetId}
-      onBack={() => {
-        setShowQuality(false)
-        setShowDatasets(true)
-      }}
-    />
-  )
-}
-if (showDatasets) {
-  return (
-    <MyDatasets
-      onBack={() => setShowDatasets(false)}
-      onDetect={(datasetId) => {
-        setSelectedDatasetId(datasetId)
-        setShowDatasets(false)
-        setShowDetection(true)
-      }}
-      onQuality={(datasetId) => {
-        setSelectedDatasetId(datasetId)
-        setShowDatasets(false)
-        setShowQuality(true)
-      }}
-    />
-  )
-}
-if (showDetection) {
-  return (
-    <DuplicateDetection
-      datasetId={selectedDatasetId}
-      onBack={() => setShowDetection(false)}
-      onReview={(group) => {
-      console.log("Selected duplicate group:", group);
+  const duplicatesPath = selectedDatasetId
+    ? `/datasets/${selectedDatasetId}/duplicates`
+    : '/duplicates'
+  const diagnosticsPath =
+    selectedDatasetId && selectedDuplicateGroup?.duplicate_group_id
+      ? `/datasets/${selectedDatasetId}/groups/${selectedDuplicateGroup.duplicate_group_id}/diagnostics`
+      : '/diagnostics'
+  const mergePath = selectedDatasetId
+    ? `/datasets/${selectedDatasetId}/merge`
+    : '/merge'
+  const historyPath = selectedDatasetId
+    ? `/datasets/${selectedDatasetId}/history`
+    : '/history'
 
-      setSelectedDuplicateGroup(group);
-      setShowDetection(false);
-      setShowDiagnostics(true);
-}}
-    />
-  )
-}
-  return (
+  const dashboardHome = (
     <div className="dashboard">
       {/* Sidebar */}
       <aside className="sidebar">
@@ -193,62 +257,29 @@ if (showDetection) {
         <p className="nav-title">MAIN MENU</p>
 
         <nav className="sidebar-nav">
-          <a href="#dashboard" className="nav-link active">
+          <Link to="/dashboard" className="nav-link active">
             <span>▦</span> Dashboard
-          </a>
+          </Link>
 
-            <a
-                href="#datasets"
-                className="nav-link"
-                onClick={(e) => {
-                e.preventDefault()
-                setShowDatasets(true)
-                }}
-            >
+          <Link to="/datasets" className="nav-link">
             <span>▤</span> My Datasets
-          </a>
+          </Link>
 
-          <a
-              href="#duplicates"
-              className="nav-link"
-              onClick={(e) => {
-              e.preventDefault()
-              setShowDetection(true)
-            }}
->
+          <Link to={duplicatesPath} className="nav-link">
             <span>⌕</span> Duplicate Detection
-          </a>
-            <a
-                href="#diagnostics"
-                className="nav-link"
-                onClick={(e) => {
-                e.preventDefault()
-                setShowDiagnostics(true)
-            }}
->
-  <span>⚙</span> Merge Diagnostics
-</a>
-          <a
-  href="#merge"
-  className="nav-link"
-  onClick={(e) => {
-    e.preventDefault()
-    setShowMerge(true)
-  }}
->
-  <span>⇄</span> Safe Data Merge
-</a>
+          </Link>
 
-          <a
-  href="#history"
-  className="nav-link"
-  onClick={(e) => {
-    e.preventDefault()
-    setShowHistory(true)
-  }}
->
-  <span>◷</span> Processing History
-</a>
+          <Link to={diagnosticsPath} className="nav-link">
+            <span>⚙</span> Merge Diagnostics
+          </Link>
+
+          <Link to={mergePath} className="nav-link">
+            <span>⇄</span> Safe Data Merge
+          </Link>
+
+          <Link to={historyPath} className="nav-link">
+            <span>◷</span> Processing History
+          </Link>
         </nav>
 
         <div className="sidebar-bottom">
@@ -314,53 +345,32 @@ if (showDetection) {
           </p>
 
           <div className="action-grid">
-            <a
-                href="#upload"
-                className="action-card"
-                onClick={(e) => {
-                e.preventDefault()
-                setShowUpload(true)
-            }}
->
+            <Link to="/upload" className="action-card">
               <span className="action-icon">＋</span>
               <div>
                 <h3>Upload Dataset</h3>
                 <p>Import a CSV file</p>
               </div>
               <span className="action-arrow">→</span>
-            </a>
+            </Link>
 
-            <a
-                href="#duplicates"
-                className="action-card"
-                onClick={(e) => {
-                e.preventDefault()
-                setShowDetection(true)
-            }}
->
+            <Link to={duplicatesPath} className="action-card">
               <span className="action-icon">⌕</span>
               <div>
                 <h3>Detect Duplicates</h3>
                 <p>Find matching records</p>
               </div>
               <span className="action-arrow">→</span>
-            </a>
+            </Link>
 
-            <a
-  href="#merge"
-  className="action-card"
-  onClick={(e) => {
-    e.preventDefault()
-    setShowMerge(true)
-  }}
->
+            <Link to={mergePath} className="action-card">
               <span className="action-icon">⇄</span>
               <div>
                 <h3>Safe Data Merge</h3>
                 <p>Merge and validate data</p>
               </div>
               <span className="action-arrow">→</span>
-            </a>
+            </Link>
           </div>
         </section>
 
@@ -374,16 +384,9 @@ if (showDetection) {
               </p>
             </div>
 
-            <a
-                href="#datasets"
-                className="view-all"
-                onClick={(e) => {
-                e.preventDefault()
-                setShowDatasets(true)
-              }}
-            >
+            <Link to="/datasets" className="view-all">
               View All →
-            </a>
+            </Link>
           </div>
 
           <div className="table-wrapper">
@@ -398,33 +401,149 @@ if (showDetection) {
               </thead>
 
               <tbody>
-  {datasets.length > 0 ? (
-    [...datasets]
-      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-      .slice(0, 5)
-      .map((dataset) => (
-        <tr key={dataset.id}>
-          <td>{dataset.dataset_name}</td>
-          <td>{dataset.row_count}</td>
-          <td>{duplicateCounts[dataset.id] ?? 0}</td>
-          <td>{dataset.status}</td>
-        </tr>
-      ))
-  ) : (
-    <tr>
-      <td colSpan="4" className="empty-state">
-        <div className="empty-icon">▤</div>
-        <strong>No datasets uploaded yet</strong>
-        <p>Upload a CSV file to get started.</p>
-      </td>
-    </tr>
-  )}
-</tbody>
+                {datasets.length > 0 ? (
+                  [...datasets]
+                    .sort(
+                      (a, b) => new Date(b.created_at) - new Date(a.created_at)
+                    )
+                    .slice(0, 5)
+                    .map((dataset) => (
+                      <tr key={dataset.id}>
+                        <td>{dataset.dataset_name}</td>
+                        <td>{dataset.row_count}</td>
+                        <td>{duplicateCounts[dataset.id] ?? 0}</td>
+                        <td>{dataset.status}</td>
+                      </tr>
+                    ))
+                ) : (
+                  <tr>
+                    <td colSpan="4" className="empty-state">
+                      <div className="empty-icon">▤</div>
+                      <strong>No datasets uploaded yet</strong>
+                      <p>Upload a CSV file to get started.</p>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
             </table>
           </div>
         </section>
       </main>
     </div>
+  )
+
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/dashboard" element={dashboardHome} />
+      <Route
+        path="/upload"
+        element={<UploadDataset onBack={() => navigate('/dashboard')} />}
+      />
+      <Route
+        path="/datasets"
+        element={
+          <MyDatasets
+            onBack={() => navigate('/dashboard')}
+            onDetect={(datasetId) => {
+              setSelectedDatasetId(datasetId)
+              navigate(`/datasets/${datasetId}/duplicates`, {
+                state: { from: 'datasets' }
+              })
+            }}
+            onQuality={(datasetId) => {
+              setSelectedDatasetId(datasetId)
+              navigate(`/datasets/${datasetId}/quality`)
+            }}
+          />
+        }
+      />
+      <Route
+        path="/duplicates"
+        element={
+          <DuplicateDetectionRoute
+            selectedDatasetId={selectedDatasetId}
+            onSelectDataset={setSelectedDatasetId}
+            onSelectGroup={setSelectedDuplicateGroup}
+          />
+        }
+      />
+      <Route
+        path="/datasets/:datasetId/duplicates"
+        element={
+          <DuplicateDetectionRoute
+            selectedDatasetId={selectedDatasetId}
+            onSelectDataset={setSelectedDatasetId}
+            onSelectGroup={setSelectedDuplicateGroup}
+          />
+        }
+      />
+      <Route
+        path="/diagnostics"
+        element={
+          <MergeDiagnosticsRoute
+            selectedDatasetId={selectedDatasetId}
+            selectedDuplicateGroup={selectedDuplicateGroup}
+          />
+        }
+      />
+      <Route
+        path="/datasets/:datasetId/groups/:groupId/diagnostics"
+        element={
+          <MergeDiagnosticsRoute
+            selectedDatasetId={selectedDatasetId}
+            selectedDuplicateGroup={selectedDuplicateGroup}
+          />
+        }
+      />
+      <Route
+        path="/merge"
+        element={
+          <SafeDataMergeRoute
+            selectedDatasetId={selectedDatasetId}
+            selectedDuplicateGroup={selectedDuplicateGroup}
+          />
+        }
+      />
+      <Route
+        path="/datasets/:datasetId/merge"
+        element={
+          <SafeDataMergeRoute
+            selectedDatasetId={selectedDatasetId}
+            selectedDuplicateGroup={selectedDuplicateGroup}
+          />
+        }
+      />
+      <Route
+        path="/results"
+        element={<MergeResultsRoute selectedDatasetId={selectedDatasetId} />}
+      />
+      <Route
+        path="/datasets/:datasetId/results"
+        element={<MergeResultsRoute selectedDatasetId={selectedDatasetId} />}
+      />
+      <Route
+        path="/quality"
+        element={<DataQualityRoute selectedDatasetId={selectedDatasetId} />}
+      />
+      <Route
+        path="/datasets/:datasetId/quality"
+        element={<DataQualityRoute selectedDatasetId={selectedDatasetId} />}
+      />
+      <Route
+        path="/history"
+        element={
+          <ProcessingHistoryRoute selectedDatasetId={selectedDatasetId} />
+        }
+      />
+      <Route
+        path="/datasets/:datasetId/history"
+        element={
+          <ProcessingHistoryRoute selectedDatasetId={selectedDatasetId} />
+        }
+      />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
   )
 }
 
