@@ -65,8 +65,8 @@
 ## Step 6: Hardened Dataset Upload & Ingestion (Module 4 & Validation part 1)
 - **Goal:** Stream CSV uploads to disk, validate strictly, compute SHA-256, parse as text (`dtype=str`), and bulk-insert into `dataset_records` with permanent `source_row_id`.
 - **Files to add/change:** `backend/ingestion.py`, `backend/main.py`, `src/UploadDataset.jsx`.
-- **Behavior:** Configurable max file size (e.g., 50 MB for 50k rows) & max row count; validate `.csv` extension, UTF-8/UTF-8-BOM encoding, delimiter sniffing/validation, non-empty headers, duplicate column names, empty file, malformed rows (report exact row numbers or exclude with explicit error list — never silently drop); count records via `csv.reader`; chunked PostgreSQL `COPY` / batched insert into `dataset_records`; record SHA-256 on `datasets`.
-- **Tests (`pytest`):** Valid CSV, leading zeros/`"NA"` preserved as text, empty file, wrong extension, non-UTF-8 encoding, duplicate headers, malformed row numbers, oversized file, SHA-256 verification.
+- **Behavior:** Configurable max file size (default `10 MB`) & max row count (default `1,000` records via `backend/.env`, expandable later after disk-space improvements and larger benchmarks); validate `.csv` extension, UTF-8/UTF-8-BOM encoding, delimiter sniffing/validation, non-empty headers, duplicate column names, empty file, malformed rows (report exact row numbers — never silently drop); count records via `csv.reader`; chunked batched insert into `dataset_records`; record SHA-256 on `datasets`.
+- **Tests (`unittest`):** Valid CSV, leading zeros/`"NA"`/`"N/A"`/empty strings preserved as text, empty file, wrong extension, non-UTF-8 encoding, duplicate headers, malformed row numbers, oversized file (`> 10 MB`), over-row limit (`1,001` rows), and `100 / 500 / 1,000`-record upload checks with SHA-256 verification and temp/DB cleanup checks.
 - **Rollback:** `git revert <commit>`.
 
 ## Step 7: Data Preprocessing & Column Mapping (Module 6)
@@ -76,7 +76,7 @@
 - **Tests (`pytest`):** Verify `raw_data` is 100% unchanged after preprocessing; verify phone, email, date, whitespace, Unicode normalization; test before/after preview pagination.
 - **Rollback:** `git revert <commit>`.
 
-## Step 8: Exact & Fuzzy Duplicate Detection + Blocking for 50k Records (Modules 7 & 8)
+## Step 8: Exact & Fuzzy Duplicate Detection + Blocking for 1,000 Records (Modules 7 & 8)
 - **Goal:** Replace O(N²) detection with scalable exact hashing and multi-key blocking + RapidFuzz batch scoring.
 - **Files to add/change:** `backend/exact_detection.py`, `backend/blocking.py`, `backend/fuzzy_detection.py`, `backend/duplicate_detection.py`, `backend/worker.py`, `backend/main.py`, `src/DuplicateDetection.jsx`.
 - **Algorithm:**
@@ -129,16 +129,16 @@
 - **Files to change:** `backend/data_quality.py`, `backend/quality_pdf.py`, `backend/main.py`, `src/DataQuality.jsx`, `src/MergeResults.jsx`, `src/ProcessingHistory.jsx`.
 - **Behavior:**
   - Compute and document 4 dimensions: **Completeness**, **Uniqueness**, **Validity**, **Consistency** (0–100 each + weighted overall), stored in `quality_reports` for `before` (original uploaded dataset) and `after` (post-merge/cleaned dataset).
-  - Paginate `/datasets/{id}/quality-records` on server so 50k rows never freeze the browser.
+  - Paginate `/datasets/{id}/quality-records` on server so 1,000+ rows never freeze the browser.
   - Stream cleaned CSV and quality-repaired CSV downloads with spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@` prefixed cleanly on export only, never altering stored DB values).
   - Update `ProcessingHistory.jsx` and `MergeResults.jsx` to support dataset selection from sidebar, show job stages/timings/errors, and link to downloads.
-- **Tests (`pytest` + browser):** Hand-calculated quality score check on a small seeded CSV; before vs after comparison; formula-injection test (`=CMD(...)` neutralized in CSV response); PDF generation test; 50k pagination check.
+- **Tests (`pytest` + browser):** Hand-calculated quality score check on a small seeded CSV; before vs after comparison; formula-injection test (`=CMD(...)` neutralized in CSV response); PDF generation test; 1,000-row pagination check.
 - **Rollback:** `git revert <commit>`.
 
 ## Step 14: Integration, Full Testing & Performance Benchmarking (Phases 6–10)
 - **Phase 6:** End-to-end integration verification of React + FastAPI + Worker + PostgreSQL.
-- **Phase 7:** Full `pytest` suite + frontend lint/build + bug-fix pass covering the Section 10 checklist.
-- **Phase 8:** Seeded benchmark runs at **1,000 / 5,000 / 10,000 / 50,000** records plus a **skewed 50,000** dataset (common names/cities). Record machine specs, stage timings, peak memory, candidate counts, reduction ratio, API latency, and UI responsiveness in `docs/test-results/`. Propose and agree time/memory targets after 1k–10k runs before certifying 50k.
+- **Phase 7:** Full backend/frontend test suite + frontend lint/build + bug-fix pass covering the Section 10 checklist.
+- **Phase 8:** Seeded benchmark runs at **100 / 500 / 1,000** records plus a **skewed 1,000** dataset (common names/cities). Record machine specs, stage timings, peak memory, candidate counts, reduction ratio, API latency, and UI responsiveness in `docs/test-results/` (the limit can be increased later after disk-space improvements and successful larger benchmarks).
 - **Phase 9:** Full browser verification from a brand-new user account across all 18 modules + Back/Forward/Refresh/NotFound, comparing every page against Phase 1 baseline screenshots.
 - **Phase 10:** Write `docs/FINAL_REPORT.md` and pause for final approval before merging `complete-project` into `main`.
 
@@ -146,7 +146,7 @@
 
 ## Optional Improvements (Section 11 — Implement ONLY After Explicit User Approval)
 1. **Threshold & Weight Sliders + Live Match Preview:** Benefit: easier tuning on domain datasets; Effort: Low-Medium; Risk: Low (UI-only over existing settings JSON).
-2. **PostgreSQL `pg_trgm` GIN Index Blocking Fallback:** Benefit: faster blocking for datasets >50k; Effort: Medium; Risk: Medium (requires PostgreSQL `CREATE EXTENSION pg_trgm` privileges).
+2. **PostgreSQL `pg_trgm` GIN Index Blocking Fallback:** Benefit: faster blocking if dataset limits are expanded later; Effort: Medium; Risk: Medium (requires PostgreSQL `CREATE EXTENSION pg_trgm` privileges).
 3. **Interactive Before/After Quality Bar Charts (pure CSS/SVG matching `#1677ed` theme):** Benefit: clearer viva presentation; Effort: Low; Risk: Low.
 4. **`.env.example`, `README.md` Setup Guide, & `/health` DB/Worker Readiness Probe:** Benefit: reproducible deployment & viva demo; Effort: Low; Risk: Low.
 5. **Audit Log / Exportable Error Report for Malformed Upload Rows:** Benefit: easier debugging of dirty CSVs; Effort: Low; Risk: Low.

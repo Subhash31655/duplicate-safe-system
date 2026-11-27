@@ -166,6 +166,11 @@ export const apiClient = {
       fallbackError: 'Failed to fetch dashboard statistics'
     }),
 
+  getUploadConfig: () =>
+    apiRequest('/datasets/upload-config', {
+      fallbackError: 'Failed to fetch upload configuration.'
+    }),
+
   uploadDataset: (file) => {
     const formData = new FormData()
     formData.append('file', file)

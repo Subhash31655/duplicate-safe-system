@@ -28,6 +28,7 @@ from database import get_db
 from fastapi.responses import StreamingResponse
 from quality_pdf import generate_quality_pdf
 import auth
+import ingestion
 import models
 import threading
 from datetime import datetime, timezone
@@ -398,6 +399,13 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(CLEANED_DIR, exist_ok=True)
 
 
+@app.get("/datasets/upload-config")
+def get_upload_config(
+    _: models.User = Depends(auth.require_active_workspace_user),
+):
+    return ingestion.get_upload_limits()
+
+
 # Upload CSV dataset
 @app.post("/datasets/upload")
 async def upload_dataset(
@@ -405,79 +413,92 @@ async def upload_dataset(
     current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    # Validate CSV file
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=400,
             detail="Only CSV files are allowed"
         )
 
-    # Read uploaded file
-    content = await file.read()
-
-    # Check file size (10 MB maximum)
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(
-            status_code=400,
-            detail="File size must not exceed 10 MB"
-        )
-
-    # Count CSV records
-    try:
-        text_content = content.decode("utf-8-sig")
-        reader = csv.reader(text_content.splitlines())
-        rows = list(reader)
-
-        if not rows:
-            raise ValueError("CSV file is empty")
-
-        row_count = max(len(rows) - 1, 0)
-
-    except (UnicodeDecodeError, csv.Error, ValueError):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid or empty CSV file"
-        )
-
-    # Generate a unique filename
-    import uuid
-    safe_filename = f"{uuid.uuid4().hex}.csv"
-    file_path = os.path.join(UPLOAD_DIR, safe_filename)
-
-    # Save file
-    with open(file_path, "wb") as f:
-        f.write(content)
-
-    # Save dataset information in PostgreSQL
-    dataset = models.Dataset(
-    user_id=current_user.id,
-    dataset_name=file.filename.rsplit(".", 1)[0],
-    file_name=file.filename,
-    stored_file_name=safe_filename,
-    file_size=len(content),
-    row_count=row_count,
-    status="uploaded"
-)
+    limits = ingestion.get_upload_limits()
+    temp_path = None
+    final_path = None
 
     try:
+        temp_path, file_size, sha256_hash = await ingestion.stream_upload_to_temp(
+            file,
+            Path(UPLOAD_DIR),
+            limits["max_file_size_bytes"],
+            limits["max_file_size_mb"],
+        )
+
+        meta = ingestion.validate_csv_file(temp_path, limits["max_rows"])
+
+        import uuid
+        safe_filename = f"{uuid.uuid4().hex}.csv"
+        final_path = Path(UPLOAD_DIR) / safe_filename
+
+        dataset_name = Path(file.filename).stem[:255] or "dataset"
+        dataset = models.Dataset(
+            user_id=current_user.id,
+            dataset_name=dataset_name,
+            file_name=Path(file.filename).name[:255],
+            stored_file_name=safe_filename,
+            file_size=file_size,
+            row_count=meta["row_count"],
+            sha256_hash=sha256_hash,
+            column_count=meta["column_count"],
+            columns_json=meta["columns"],
+            delimiter=meta["delimiter"],
+            encoding=meta["encoding"],
+            status="uploaded",
+        )
+
         db.add(dataset)
+        db.flush()
+
+        ingestion.ingest_csv_records_in_chunks(
+            db,
+            dataset.id,
+            temp_path,
+            meta["columns"],
+            delimiter=meta["delimiter"],
+        )
+
+        os.replace(temp_path, final_path)
+        temp_path = None
+
         db.commit()
         db.refresh(dataset)
+
+        return {
+            "message": "Dataset uploaded successfully",
+            "dataset_id": dataset.id,
+            "dataset_name": dataset.dataset_name,
+            "file_name": dataset.file_name,
+            "file_size": dataset.file_size,
+            "row_count": dataset.row_count,
+            "column_count": dataset.column_count,
+            "columns": dataset.columns_json,
+            "sha256_hash": dataset.sha256_hash,
+            "status": dataset.status,
+        }
+    except HTTPException:
+        db.rollback()
+        if temp_path and temp_path.exists():
+            temp_path.unlink(missing_ok=True)
+        if final_path and final_path.exists():
+            final_path.unlink(missing_ok=True)
+        raise
     except Exception:
         db.rollback()
-        os.remove(file_path)
+        if temp_path and temp_path.exists():
+            temp_path.unlink(missing_ok=True)
+        if final_path and final_path.exists():
+            final_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=500,
             detail="Could not save dataset information"
         )
-
-    return {
-        "message": "Dataset uploaded successfully",
-        "dataset_id": dataset.id,
-        "file_name": dataset.file_name,
-        "row_count": dataset.row_count,
-        "status": dataset.status
-    }
 
 # Detect duplicate records in a dataset
 @app.post("/datasets/{dataset_id}/detect-duplicates")

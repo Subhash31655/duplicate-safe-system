@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { apiClient } from './api/client'
 
 function UploadDataset({ onBack }) {
@@ -7,8 +7,30 @@ function UploadDataset({ onBack }) {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [loading, setLoading] = useState(false)
+  const [uploadConfig, setUploadConfig] = useState({
+    max_file_size_mb: 10,
+    max_file_size_bytes: 10 * 1024 * 1024,
+    max_rows: 1000
+  })
 
-  const MAX_FILE_SIZE = 10 * 1024 * 1024
+  useEffect(() => {
+    let cancelled = false
+
+    apiClient
+      .getUploadConfig()
+      .then((cfg) => {
+        if (!cancelled && cfg) {
+          setUploadConfig(cfg)
+        }
+      })
+      .catch(() => {
+        // Keep safe defaults if config fetch fails
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   function handleFileChange(event) {
     const selectedFile = event.target.files[0]
@@ -25,8 +47,8 @@ function UploadDataset({ onBack }) {
       return
     }
 
-    if (selectedFile.size > MAX_FILE_SIZE) {
-      setError('File size must be 10 MB or less.')
+    if (selectedFile.size > uploadConfig.max_file_size_bytes) {
+      setError(`File size must be ${uploadConfig.max_file_size_mb} MB or less.`)
       event.target.value = ''
       return
     }
@@ -49,9 +71,18 @@ function UploadDataset({ onBack }) {
     try {
       const data = await apiClient.uploadDataset(file)
 
-      setSuccess(
-        `Upload successful! Dataset ID: ${data.dataset_id}. Rows: ${data.row_count}.`
-      )
+      const details = [
+        `Upload successful! Dataset ID: ${data.dataset_id}.`,
+        `Rows: ${data.row_count?.toLocaleString?.() ?? data.row_count}.`
+      ]
+      if (data.column_count !== undefined && data.column_count !== null) {
+        details.push(`Columns: ${data.column_count}.`)
+      }
+      if (data.sha256_hash) {
+        details.push(`SHA-256: ${data.sha256_hash.slice(0, 12)}...`)
+      }
+
+      setSuccess(details.join(' '))
 
       setFile(null)
       event.target.reset()
@@ -102,7 +133,7 @@ function UploadDataset({ onBack }) {
           </label>
 
           <p className="file-hint">
-            CSV format · Maximum file size: 10 MB
+            CSV format · Maximum file size: {uploadConfig.max_file_size_mb} MB · Maximum records: {uploadConfig.max_rows.toLocaleString()}
           </p>
 
           {file && (
