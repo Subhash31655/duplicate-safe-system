@@ -13,20 +13,12 @@ from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 import models
-from database import SessionLocal
+from database import get_db
 
 SESSION_COOKIE_NAME = "ds_session"
 DEFAULT_SESSION_HOURS = 24
 REMEMBER_ME_DAYS = 7
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
-
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def get_auth_secret() -> str:

@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from duplicate_detection import detect_duplicates as run_duplicate_detection
-from database import SessionLocal
+from database import get_db
 from fastapi.responses import StreamingResponse
 from quality_pdf import generate_quality_pdf
 import auth
@@ -50,14 +50,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Database session
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 # Home endpoint

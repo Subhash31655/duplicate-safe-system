@@ -167,7 +167,7 @@ function ProcessingHistoryRoute({ selectedDatasetId }) {
   )
 }
 
-function Dashboard({ onLogout }) {
+function Dashboard({ user, onLogout }) {
   const [selectedDatasetId, setSelectedDatasetId] = useState(null)
   const [selectedDuplicateGroup, setSelectedDuplicateGroup] = useState(null)
   const [duplicateCounts, setDuplicateCounts] = useState({})
@@ -298,10 +298,12 @@ function Dashboard({ onLogout }) {
           </div>
 
           <div className="profile">
-            <div className="profile-avatar">U</div>
+            <div className="profile-avatar">
+              {(user?.full_name?.[0] || 'U').toUpperCase()}
+            </div>
             <div>
-              <strong>User</strong>
-              <p>Data Manager</p>
+              <strong>{user?.full_name || 'User'}</strong>
+              <p>{user?.role === 'admin' ? 'Administrator' : 'Data Manager'}</p>
             </div>
           </div>
         </header>
