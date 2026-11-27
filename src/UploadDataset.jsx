@@ -2,10 +2,11 @@
 import { useState, useEffect } from 'react'
 import { apiClient } from './api/client'
 
-function UploadDataset({ onBack }) {
+function UploadDataset({ onBack, onViewDataset }) {
   const [file, setFile] = useState(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [uploadedDatasetId, setUploadedDatasetId] = useState(null)
   const [loading, setLoading] = useState(false)
   const [uploadConfig, setUploadConfig] = useState({
     max_file_size_mb: 10,
@@ -37,6 +38,7 @@ function UploadDataset({ onBack }) {
 
     setError('')
     setSuccess('')
+    setUploadedDatasetId(null)
     setFile(null)
 
     if (!selectedFile) return
@@ -66,6 +68,7 @@ function UploadDataset({ onBack }) {
 
     setError('')
     setSuccess('')
+    setUploadedDatasetId(null)
     setLoading(true)
 
     try {
@@ -83,6 +86,7 @@ function UploadDataset({ onBack }) {
       }
 
       setSuccess(details.join(' '))
+      setUploadedDatasetId(data.dataset_id)
 
       setFile(null)
       event.target.reset()
@@ -148,6 +152,18 @@ function UploadDataset({ onBack }) {
 
           {error && <p className="upload-error">{error}</p>}
           {success && <p className="upload-success">{success}</p>}
+
+          {uploadedDatasetId && onViewDataset && (
+            <div style={{ marginTop: '12px' }}>
+              <button
+                type="button"
+                className="action-btn"
+                onClick={() => onViewDataset(uploadedDatasetId)}
+              >
+                View Dataset Details & Preview →
+              </button>
+            </div>
+          )}
 
           <button
             type="submit"

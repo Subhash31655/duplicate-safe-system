@@ -70,6 +70,9 @@ function App() {
       setCsrfToken(null)
     } finally {
       setUser(null)
+      setIsSignUp(false)
+      setShowPassword(false)
+      setAuthError('')
       setPassword('')
       setConfirmPassword('')
       setCurrentPassword('')

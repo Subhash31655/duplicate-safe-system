@@ -156,6 +156,47 @@ export const apiClient = {
   getDatasets: () =>
     apiRequest('/datasets', { fallbackError: 'Failed to load datasets.' }),
 
+  getDatasetsPaginated: ({
+    page = 1,
+    pageSize = 10,
+    search = '',
+    status = '',
+    sortBy = 'created_at',
+    sortDir = 'desc'
+  } = {}) => {
+    const params = new URLSearchParams({
+      paginated: 'true',
+      page: String(page),
+      page_size: String(pageSize),
+      search,
+      status,
+      sort_by: sortBy,
+      sort_dir: sortDir
+    })
+    return apiRequest(`/datasets?${params.toString()}`, {
+      fallbackError: 'Failed to load datasets.'
+    })
+  },
+
+  getDatasetDetail: (datasetId) =>
+    apiRequest(`/datasets/${datasetId}`, {
+      fallbackError: 'Failed to load dataset details.'
+    }),
+
+  getDatasetPreview: (
+    datasetId,
+    { page = 1, pageSize = 25, search = '' } = {}
+  ) => {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+      search
+    })
+    return apiRequest(`/datasets/${datasetId}/preview?${params.toString()}`, {
+      fallbackError: 'Failed to load dataset preview.'
+    })
+  },
+
   getDatasetDuplicateCounts: () =>
     apiRequest('/datasets/duplicate-counts', {
       fallbackError: 'Failed to fetch duplicate counts'

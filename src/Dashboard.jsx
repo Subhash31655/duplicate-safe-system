@@ -11,6 +11,7 @@ import {
   useParams
 } from 'react-router-dom'
 import MyDatasets from './MyDatasets'
+import DatasetDetail from './DatasetDetail'
 import DuplicateDetection from './DuplicateDetection'
 import MergeDiagnostics from './MergeDiagnostics'
 import SafeDataMerge from './SafeDataMerge'
@@ -18,6 +19,37 @@ import MergeResults from './MergeResults'
 import ProcessingHistory from './ProcessingHistory'
 import DataQuality from './DataQuality'
 import { apiClient } from './api/client'
+
+function DatasetDetailRoute({ selectedDatasetId, onSelectDataset }) {
+  const { datasetId: paramDatasetId } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const resolvedDatasetId = paramDatasetId
+    ? Number(paramDatasetId)
+    : selectedDatasetId
+
+  const fromUpload = location.state?.from === 'upload'
+
+  return (
+    <DatasetDetail
+      datasetId={resolvedDatasetId}
+      backLabel={fromUpload ? '← Upload Dataset' : '← My Datasets'}
+      onBack={() => navigate(fromUpload ? '/upload' : '/datasets')}
+      onDetect={(id) => {
+        onSelectDataset(id)
+        navigate(`/datasets/${id}/duplicates`, { state: { from: 'datasets' } })
+      }}
+      onQuality={(id) => {
+        onSelectDataset(id)
+        navigate(`/datasets/${id}/quality`)
+      }}
+      onHistory={(id) => {
+        onSelectDataset(id)
+        navigate(`/datasets/${id}/history`)
+      }}
+    />
+  )
+}
 
 function DuplicateDetectionRoute({
   selectedDatasetId,
@@ -440,13 +472,29 @@ function Dashboard({ user, onLogout }) {
       <Route path="/dashboard" element={dashboardHome} />
       <Route
         path="/upload"
-        element={<UploadDataset onBack={() => navigate('/dashboard')} />}
+        element={
+          <UploadDataset
+            onBack={() => navigate('/dashboard')}
+            onViewDataset={(datasetId) => {
+              setSelectedDatasetId(datasetId)
+              navigate(`/datasets/${datasetId}`, {
+                state: { from: 'upload' }
+              })
+            }}
+          />
+        }
       />
       <Route
         path="/datasets"
         element={
           <MyDatasets
             onBack={() => navigate('/dashboard')}
+            onPreview={(datasetId) => {
+              setSelectedDatasetId(datasetId)
+              navigate(`/datasets/${datasetId}`, {
+                state: { from: 'datasets' }
+              })
+            }}
             onDetect={(datasetId) => {
               setSelectedDatasetId(datasetId)
               navigate(`/datasets/${datasetId}/duplicates`, {
@@ -457,6 +505,15 @@ function Dashboard({ user, onLogout }) {
               setSelectedDatasetId(datasetId)
               navigate(`/datasets/${datasetId}/quality`)
             }}
+          />
+        }
+      />
+      <Route
+        path="/datasets/:datasetId"
+        element={
+          <DatasetDetailRoute
+            selectedDatasetId={selectedDatasetId}
+            onSelectDataset={setSelectedDatasetId}
           />
         }
       />
