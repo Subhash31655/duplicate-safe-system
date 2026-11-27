@@ -18,14 +18,16 @@ from automated_repair import suggest_repair
 import json
 from merge_diagnostics import diagnose_duplicate_group
 import csv
-from fastapi import UploadFile, File, HTTPException, Body
+from fastapi import UploadFile, File, HTTPException, Body, Request, Response
 from fastapi import FastAPI, Depends
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from duplicate_detection import detect_duplicates as run_duplicate_detection
 from database import SessionLocal
 from fastapi.responses import StreamingResponse
 from quality_pdf import generate_quality_pdf
+import auth
 import models
 import threading
 from datetime import datetime, timezone
@@ -75,19 +77,223 @@ def health_check():
     }
 
 
+class RegisterRequest(BaseModel):
+    full_name: str
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+    remember_me: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/auth/register", status_code=201)
+def register_user(
+    payload: RegisterRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    full_name = payload.full_name.strip()
+    if not full_name or len(full_name) > 150:
+        raise HTTPException(
+            status_code=400,
+            detail="Full name is required and must be 150 characters or fewer",
+        )
+
+    email_clean = auth.validate_email(payload.email)
+    email_norm = auth.normalize_email(email_clean)
+
+    if len(payload.password) < 6 or len(payload.password) > 128:
+        raise HTTPException(
+            status_code=400,
+            detail="Password must be between 6 and 128 characters",
+        )
+
+    existing = (
+        db.query(models.User)
+        .filter(models.User.email_normalized == email_norm)
+        .first()
+    )
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="An account with this email already exists",
+        )
+
+    user = models.User(
+        full_name=full_name,
+        email=email_clean,
+        email_normalized=email_norm,
+        password_hash=auth.hash_password(payload.password),
+        role="user",
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    db.flush()
+
+    raw_token, session_obj = auth.create_session(db, user, remember_me=False)
+    db.commit()
+    db.refresh(user)
+
+    auth.set_session_cookie(response, raw_token, remember_me=False)
+
+    return {
+        "message": "Account created successfully",
+        "user": auth.serialize_user(user, csrf_token=session_obj.csrf_token),
+    }
+
+
+@app.post("/auth/login")
+def login_user(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    client_ip = auth.get_client_ip(request)
+    email_norm = auth.normalize_email(payload.email)
+
+    auth.login_rate_limiter.check_allowed(client_ip, email_norm)
+
+    user = (
+        db.query(models.User)
+        .filter(models.User.email_normalized == email_norm)
+        .first()
+    )
+
+    if (
+        not user
+        or not user.is_active
+        or not auth.verify_password(payload.password, user.password_hash)
+    ):
+        auth.login_rate_limiter.record_failure(client_ip, email_norm)
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password",
+        )
+
+    auth.login_rate_limiter.reset(client_ip, email_norm)
+    raw_token, session_obj = auth.create_session(
+        db, user, remember_me=payload.remember_me
+    )
+    db.commit()
+
+    auth.set_session_cookie(response, raw_token, remember_me=payload.remember_me)
+
+    return {
+        "message": "Signed in successfully",
+        "user": auth.serialize_user(user, csrf_token=session_obj.csrf_token),
+    }
+
+
+@app.post("/auth/logout")
+def logout_user(
+    request: Request,
+    response: Response,
+    session_and_user: tuple[models.UserSession, models.User] = Depends(auth.get_session_and_user),
+    _: models.User = Depends(auth.verify_csrf),
+    db: Session = Depends(get_db),
+):
+    session_obj, _user = session_and_user
+    session_obj.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    auth.clear_session_cookie(response)
+    return {"message": "Signed out successfully"}
+
+
+@app.get("/auth/me")
+def get_me(
+    session_and_user: tuple[models.UserSession, models.User] = Depends(auth.get_session_and_user),
+):
+    session_obj, user = session_and_user
+    return {
+        "user": auth.serialize_user(user, csrf_token=session_obj.csrf_token),
+    }
+
+
+@app.post("/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    session_and_user: tuple[models.UserSession, models.User] = Depends(auth.get_session_and_user),
+    _: models.User = Depends(auth.verify_csrf),
+    db: Session = Depends(get_db),
+):
+    session_obj, user = session_and_user
+
+    if not auth.verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(
+            status_code=400,
+            detail="Current password is incorrect",
+        )
+
+    if len(payload.new_password) < 6 or len(payload.new_password) > 128:
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be between 6 and 128 characters",
+        )
+
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=400,
+            detail="New password must be different from your current password",
+        )
+
+    user.password_hash = auth.hash_password(payload.new_password)
+    user.must_change_password = False
+
+    now = datetime.now(timezone.utc)
+    (
+        db.query(models.UserSession)
+        .filter(
+            models.UserSession.user_id == user.id,
+            models.UserSession.id != session_obj.id,
+            models.UserSession.revoked_at.is_(None),
+        )
+        .update({models.UserSession.revoked_at: now}, synchronize_session=False)
+    )
+
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "message": "Password updated successfully",
+        "user": auth.serialize_user(user, csrf_token=session_obj.csrf_token),
+    }
+
+
 # Get all datasets
 @app.get("/datasets")
-def get_datasets(db: Session = Depends(get_db)):
-    datasets = db.query(models.Dataset).all()
+def get_datasets(
+    current_user: models.User = Depends(auth.require_active_workspace_user),
+    db: Session = Depends(get_db),
+):
+    datasets = (
+        db.query(models.Dataset)
+        .filter(models.Dataset.user_id == current_user.id)
+        .all()
+    )
 
     return datasets
 
 # Get duplicate counts for all datasets
 @app.get("/datasets/duplicate-counts")
 def get_dataset_duplicate_counts(
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    datasets = db.query(models.Dataset).all()
+    datasets = (
+        db.query(models.Dataset)
+        .filter(models.Dataset.user_id == current_user.id)
+        .all()
+    )
 
     results = []
 
@@ -125,18 +331,27 @@ def get_dataset_duplicate_counts(
 
 # Dashboard statistics
 @app.get("/dashboard/stats")
-def get_dashboard_stats(db: Session = Depends(get_db)):
+def get_dashboard_stats(
+    current_user: models.User = Depends(auth.require_active_workspace_user),
+    db: Session = Depends(get_db),
+):
 
     # Total uploaded datasets
-    total_datasets = db.query(models.Dataset).count()
+    total_datasets = (
+        db.query(models.Dataset)
+        .filter(models.Dataset.user_id == current_user.id)
+        .count()
+    )
 
-    # Latest duplicate detection job for each dataset
+    # Latest duplicate detection job for each owned dataset
     latest_jobs = (
         db.query(
             models.ProcessingJob.dataset_id,
             func.max(models.ProcessingJob.id).label("latest_job_id")
         )
+        .join(models.Dataset, models.ProcessingJob.dataset_id == models.Dataset.id)
         .filter(
+            models.Dataset.user_id == current_user.id,
             models.ProcessingJob.job_type == "duplicate_detection",
             models.ProcessingJob.status == "completed"
         )
@@ -157,12 +372,16 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         for group in duplicate_groups
     )
 
-    # Completed safe merges
-    merge_results = db.query(
-        models.MergeResult
-    ).filter(
-        models.MergeResult.status == "completed"
-    ).all()
+    # Completed safe merges for owned datasets
+    merge_results = (
+        db.query(models.MergeResult)
+        .join(models.Dataset, models.MergeResult.dataset_id == models.Dataset.id)
+        .filter(
+            models.Dataset.user_id == current_user.id,
+            models.MergeResult.status == "completed",
+        )
+        .all()
+    )
 
     safe_merges = len(merge_results)
 
@@ -191,6 +410,7 @@ os.makedirs(CLEANED_DIR, exist_ok=True)
 @app.post("/datasets/upload")
 async def upload_dataset(
     file: UploadFile = File(...),
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
     # Validate CSV file
@@ -238,6 +458,7 @@ async def upload_dataset(
 
     # Save dataset information in PostgreSQL
     dataset = models.Dataset(
+    user_id=current_user.id,
     dataset_name=file.filename.rsplit(".", 1)[0],
     file_name=file.filename,
     stored_file_name=safe_filename,
@@ -270,9 +491,11 @@ async def upload_dataset(
 @app.post("/datasets/{dataset_id}/detect-duplicates")
 def detect_duplicates(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    # Prevent simultaneous requests for the same dataset
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
+
     # Prevent simultaneous requests for the same dataset
     with detection_locks_guard:
      if dataset_id in detection_locks:
@@ -284,17 +507,6 @@ def detect_duplicates(
         detection_locks[dataset_id] = True
 
     try:
-        # Find dataset in PostgreSQL
-        dataset = db.query(models.Dataset).filter(
-            models.Dataset.id == dataset_id
-        ).first()
-
-        if not dataset:
-            raise HTTPException(
-                status_code=404,
-                detail="Dataset not found"
-            )
-
         if not dataset.stored_file_name:
             raise HTTPException(
                 status_code=400,
@@ -320,6 +532,7 @@ def detect_duplicates(
         # Create processing job
         job = models.ProcessingJob(
             dataset_id=dataset.id,
+            user_id=current_user.id,
             job_type="duplicate_detection",
             status="completed",
             total_records=result["total_records"],
@@ -400,18 +613,10 @@ def detect_duplicates(
 @app.get("/datasets/{dataset_id}/duplicate-groups")
 def get_duplicate_groups(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    # Check whether dataset exists
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    auth.get_owned_dataset(db, dataset_id, current_user)
 
     # Find the latest completed duplicate detection job
     latest_job = db.query(models.ProcessingJob).filter(
@@ -460,27 +665,12 @@ def get_duplicate_groups(
 @app.post("/duplicate-groups/{duplicate_group_id}/diagnose")
 def diagnose_group(
     duplicate_group_id: int,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    group = db.query(models.DuplicateGroup).filter(
-        models.DuplicateGroup.id == duplicate_group_id
-    ).first()
+    group, dataset = auth.get_owned_group(db, duplicate_group_id, current_user)
 
-    if not group:
-        raise HTTPException(status_code=404, detail="Duplicate group not found")
-
-    job = db.query(models.ProcessingJob).filter(
-        models.ProcessingJob.id == group.job_id
-    ).first()
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Processing job not found")
-
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == job.dataset_id
-    ).first()
-
-    if not dataset or not dataset.stored_file_name:
+    if not dataset.stored_file_name:
         raise HTTPException(
             status_code=404,
             detail="Dataset or uploaded file not found"
@@ -651,8 +841,11 @@ def diagnose_group(
 @app.post("/duplicate-groups/{duplicate_group_id}/repair")
 def repair_group(
     duplicate_group_id: int,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
+    auth.get_owned_group(db, duplicate_group_id, current_user)
+
     # Find existing diagnostics
     diagnostics = db.query(models.MergeDiagnostic).filter(
         models.MergeDiagnostic.duplicate_group_id == duplicate_group_id,
@@ -699,27 +892,10 @@ def repair_group(
 @app.post("/duplicate-groups/{duplicate_group_id}/merge")
 def merge_group(
     duplicate_group_id: int,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    # Find the duplicate group
-    group = db.query(models.DuplicateGroup).filter(
-        models.DuplicateGroup.id == duplicate_group_id
-    ).first()
-
-    if not group:
-        raise HTTPException(
-            status_code=404,
-            detail="Duplicate group not found"
-        )
-
-    # Find related job and dataset
-    job = db.query(models.ProcessingJob).filter(
-        models.ProcessingJob.id == group.job_id
-    ).first()
-
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == job.dataset_id
-    ).first()
+    group, dataset = auth.get_owned_group(db, duplicate_group_id, current_user)
 
     # Retrieve the original duplicate records
     file_path = os.path.join(
@@ -768,17 +944,12 @@ def merge_group(
 def approve_diagnostic(
     diagnostic_id: int,
     approved_value: str,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    diagnostic = db.query(models.MergeDiagnostic).filter(
-        models.MergeDiagnostic.id == diagnostic_id
-    ).first()
-
-    if not diagnostic:
-        raise HTTPException(
-            status_code=404,
-            detail="Diagnostic not found"
-        )
+    diagnostic, _group, _dataset = auth.get_owned_diagnostic(
+        db, diagnostic_id, current_user
+    )
 
     values = json.loads(diagnostic.conflicting_values)
 
@@ -821,15 +992,11 @@ def approve_diagnostic(
 @app.post("/datasets/{dataset_id}/generate-cleaned")
 def generate_cleaned(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    # 1. Find dataset
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(status_code=404, detail="Dataset not found")
+    # 1. Find owned dataset
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
     if not dataset.stored_file_name:
         raise HTTPException(status_code=400, detail="Dataset file not found")
@@ -964,6 +1131,7 @@ def generate_cleaned(
         # 7. Create processing job
         merge_job = models.ProcessingJob(
             dataset_id=dataset_id,
+            user_id=current_user.id,
             job_type="safe_merge",
             status="completed",
             total_records=len(df),
@@ -1023,15 +1191,14 @@ def generate_cleaned(
 @app.post("/datasets/{dataset_id}/generate-cleaned-bulk")
 def generate_cleaned_bulk(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
     import tempfile
 
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
-    if not dataset or not dataset.stored_file_name:
+    if not dataset.stored_file_name:
         raise HTTPException(
             status_code=404,
             detail="Dataset or uploaded file not found"
@@ -1215,6 +1382,7 @@ def generate_cleaned_bulk(
         # Save merge history
         merge_job = models.ProcessingJob(
             dataset_id=dataset_id,
+            user_id=current_user.id,
             job_type="safe_merge",
             status="completed",
             total_records=len(df),
@@ -1268,18 +1436,11 @@ def generate_cleaned_bulk(
 @app.get("/datasets/{dataset_id}/download-cleaned")
 def download_cleaned(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    # Check whether dataset exists
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    # Check ownership of dataset
+    auth.get_owned_dataset(db, dataset_id, current_user)
 
     # Locate cleaned CSV
     cleaned_path = os.path.join(
@@ -1305,18 +1466,11 @@ def download_cleaned(
 @app.get("/datasets/{dataset_id}/merge-results")
 def get_merge_results(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    # Check whether dataset exists
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    # Check ownership of dataset
+    auth.get_owned_dataset(db, dataset_id, current_user)
 
     # Retrieve merge results
     results = db.query(models.MergeResult).filter(
@@ -1344,17 +1498,10 @@ def get_merge_results(
 @app.get("/datasets/{dataset_id}/processing-history")
 def get_processing_history(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    auth.get_owned_dataset(db, dataset_id, current_user)
 
     jobs = db.query(models.ProcessingJob).filter(
         models.ProcessingJob.dataset_id == dataset_id
@@ -1381,18 +1528,10 @@ def get_processing_history(
 @app.get("/datasets/{dataset_id}/structure")
 def get_dataset_structure(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    # Find dataset
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
     if not dataset.stored_file_name:
         raise HTTPException(
@@ -1430,17 +1569,10 @@ def get_dataset_structure(
 @app.get("/datasets/{dataset_id}/quality-report")
 def get_quality_report(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
     if not dataset.stored_file_name:
         raise HTTPException(
@@ -1473,17 +1605,10 @@ def get_quality_report(
 @app.get("/datasets/{dataset_id}/quality-report/pdf")
 def download_quality_report_pdf(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
     if not dataset.stored_file_name:
         raise HTTPException(
@@ -1555,17 +1680,10 @@ def get_quality_file_path(dataset):
 @app.get("/datasets/{dataset_id}/quality-records")
 def get_quality_records(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
     try:
         file_path = get_quality_file_path(dataset)
@@ -1607,17 +1725,10 @@ def update_quality_record(
     dataset_id: int,
     row_index: int,
     values: dict = Body(..., embed=True),
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    dataset = auth.get_owned_dataset(db, dataset_id, current_user)
 
     try:
         source_path = get_quality_file_path(dataset)
@@ -1679,17 +1790,10 @@ def update_quality_record(
 @app.get("/datasets/{dataset_id}/download-quality-csv")
 def download_quality_csv(
     dataset_id: int,
+    current_user: models.User = Depends(auth.require_active_workspace_user),
     db: Session = Depends(get_db)
 ):
-    dataset = db.query(models.Dataset).filter(
-        models.Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found"
-        )
+    auth.get_owned_dataset(db, dataset_id, current_user)
 
     repaired_path = os.path.join(
         CLEANED_DIR,
@@ -1712,19 +1816,12 @@ def download_quality_csv(
 def review_possible_duplicate(
     possible_duplicate_id: int,
     action: str = Body(..., embed=True),
+    current_user: models.User = Depends(auth.require_workspace_write_user),
     db: Session = Depends(get_db)
 ):
-    possible_duplicate = db.query(
-        models.PossibleDuplicate
-    ).filter(
-        models.PossibleDuplicate.id == possible_duplicate_id
-    ).first()
-
-    if not possible_duplicate:
-        raise HTTPException(
-            status_code=404,
-            detail="Possible duplicate not found"
-        )
+    possible_duplicate, _dataset = auth.get_owned_possible_duplicate(
+        db, possible_duplicate_id, current_user
+    )
 
     action = action.strip().lower()
 
