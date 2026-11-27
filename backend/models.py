@@ -2,6 +2,7 @@ from sqlalchemy import (
     Integer,
     String,
     BigInteger,
+    Boolean,
     DateTime,
     Float,
     JSON,
@@ -10,6 +11,109 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
+
+    full_name: Mapped[str] = mapped_column(
+        String(150),
+        nullable=False
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False
+    )
+
+    email_normalized: Mapped[str] = mapped_column(
+        String(255),
+        unique=True,
+        index=True,
+        nullable=False
+    )
+
+    password_hash: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False
+    )
+
+    role: Mapped[str] = mapped_column(
+        String(50),
+        default="user",
+        nullable=False
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False
+    )
+
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False
+    )
+
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id"),
+        index=True,
+        nullable=False
+    )
+
+    token_hash: Mapped[str] = mapped_column(
+        String(64),
+        unique=True,
+        index=True,
+        nullable=False
+    )
+
+    csrf_token: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False
+    )
+
+    expires_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False
+    )
+
+    revoked_at: Mapped[DateTime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
 
@@ -18,6 +122,13 @@ class Dataset(Base):
         Integer,
         primary_key=True,
         index=True
+    )
+
+    user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id"),
+        index=True,
+        nullable=True
     )
 
     # Dataset details
@@ -75,6 +186,13 @@ class ProcessingJob(Base):
         Integer,
         ForeignKey("datasets.id"),
         nullable=False
+    )
+
+    user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id"),
+        index=True,
+        nullable=True
     )
 
     job_type: Mapped[str] = mapped_column(

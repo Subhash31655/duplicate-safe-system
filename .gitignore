@@ -46,3 +46,4 @@ Thumbs.db
 backend/uploads/
 backend/cleaned/
 *.dump
+backend/.admin-bootstrap.local
